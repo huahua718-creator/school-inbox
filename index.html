@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#eef5f0">
+  <meta name="referrer" content="no-referrer">
+  <title>教師收件</title>
+  <script src="https://cdn.tailwindcss.com" defer></script>
+  <script src="https://static.line-scdn.net/liff/edge/2/sdk.js" defer></script>
+  <style>
+    :root{color-scheme:light;--ink:#172f26;--muted:#4d6258;--green:#135a40;--dark:#0c4932;--border:#c6d7cc;--base:#eef5f0;--paper:#fff;--red:#8e2e2a}
+    *{box-sizing:border-box}
+    body{margin:0;background:var(--base);color:var(--ink);font-family:system-ui,"Microsoft JhengHei","PingFang TC",sans-serif;line-height:1.55}
+    [hidden]{display:none!important}
+    .shell{max-width:620px;margin:0 auto;padding:clamp(18px,5vw,32px);padding-bottom:max(26px,env(safe-area-inset-bottom))}
+    .hero{background:#143e30;border-radius:22px;padding:26px 24px;color:white;display:flex;gap:16px;align-items:center;margin-bottom:16px}
+    .sign{flex:0 0 auto;width:48px;height:48px;display:grid;place-items:center;border-radius:14px;background:#d9f3e4;color:#164b36;font-size:25px;font-weight:bold}
+    h1{margin:0;font-size:clamp(24px,6.5vw,33px);line-height:1.2;letter-spacing:.03em}
+    .hero p{margin:7px 0 0;color:#ecf5ef}
+    .card{background:var(--paper);border:1px solid #d7e4dc;border-radius:20px;padding:22px 20px;margin-bottom:12px}
+    .form-grid{display:grid;gap:17px}
+    label,.label{display:block;font-weight:700;margin-bottom:6px}
+    .hint{margin:6px 0 0;color:var(--muted);font-size:.875rem}
+    input,select,button{font:inherit}
+    input[type=text],select{width:100%;min-height:46px;border:1px solid var(--border);border-radius:10px;background:#fbfdfb;color:var(--ink);padding:9px 11px;font-size:1rem}
+    select{padding-right:28px}
+    :focus-visible{outline:3px solid #377e61;outline-offset:2px}
+    button,.pick{cursor:pointer}
+    button{min-height:46px;border:1px solid transparent;border-radius:11px;padding:9px 15px;font-weight:700}
+    button:disabled{opacity:.6;cursor:wait}
+    .primary{background:var(--green);color:white}
+    .primary:hover:not(:disabled){background:var(--dark)}
+    .secondary{background:#f5faf6;color:var(--green);border-color:var(--border)}
+    .button-row{display:flex;flex-wrap:wrap;gap:9px;margin-top:16px}
+    .button-row>*{flex:1 1 144px}
+    #send{width:100%;margin-top:14px}
+    #finish-partial{margin-top:8px}
+    #identity{margin:0}
+    .pick{position:relative;display:block;border:1px dashed #6e9b84;border-radius:14px;background:#f4faf6;padding:16px;text-align:center;margin:0}
+    .pick input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+    .pick:focus-within{outline:3px solid #377e61;outline-offset:2px}
+    .pick strong{display:block;color:var(--green)}
+    .pick .hint{display:block;font-weight:400}
+    .entry{border:1px solid #d7e4dc;border-radius:12px;padding:12px;margin-top:10px;min-width:0}
+    .entry-title{display:flex;gap:8px;justify-content:space-between;align-items:flex-start}
+    .entry-title p,.receipt-name{margin:0;overflow-wrap:anywhere;min-width:0}
+    .remove{min-height:32px;padding:3px 8px;background:transparent;color:var(--red);font-size:.875rem}
+    .rename{display:flex;align-items:center;gap:7px;margin-top:6px}
+    .rename input{min-width:0}
+    .extension{font-size:.875rem;background:#eaf3ed;color:#315847;border-radius:7px;padding:5px 8px}
+    .status{padding:12px 14px;border-radius:10px;background:#e5f1e9;color:#17432f;margin:0 0 12px;overflow-wrap:anywhere}
+    .status.error{background:#fff0ec;color:var(--red)}
+    .file-error{color:var(--red)}
+    .receipt h2{margin:0 0 8px;font-size:1.25rem}
+    .receipt dl{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;margin:8px 0 0;font-size:.9rem}
+    .receipt dt{color:var(--muted)}
+    .receipt dd{margin:0;overflow-wrap:anywhere}
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header class="hero">
+      <div class="sign" aria-hidden="true">↑</div>
+      <div>
+        <h1>教師收件</h1>
+        <p>選擇繳交項目，上傳文件</p>
+      </div>
+    </header>
+    <p id="status" class="status" role="status" aria-live="polite">正在連線至 LINE…</p>
+    <button id="reload" type="button" class="secondary" hidden>重新連線</button>
+    <form id="upload-form" hidden>
+      <section class="card form-grid" aria-label="繳交資訊">
+        <div>
+          <p id="identity" hidden></p>
+          <div id="teacher-fields">
+            <label for="teacher">教師姓名</label>
+            <select id="teacher"></select>
+          </div>
+        </div>
+        <div id="binding-fields" hidden>
+          <label for="bind-code">首次綁定碼</label>
+          <input id="bind-code" type="text" aria-describedby="bind-hint" maxlength="16" autocapitalize="characters" autocomplete="off" spellcheck="false">
+          <p id="bind-hint" class="hint">請輸入召集人提供的一次性綁定碼。</p>
+        </div>
+        <div>
+          <label for="task">繳交項目</label>
+          <select id="task" required aria-describedby="deadline"></select>
+          <p id="deadline" class="hint"></p>
+        </div>
+      </section>
+      <section class="card" aria-label="上傳檔案">
+        <label class="pick" id="file-picker">
+          <strong>選擇檔案</strong>
+          <span class="hint">可選多檔，單檔最多 15 MB</span>
+          <input id="file-input" type="file" multiple accept=".doc,.docx,.xls,.xlsx,.pdf,image/*" aria-label="選擇檔案">
+        </label>
+        <p class="hint">支援 Word、Excel、PDF 和常見圖片格式。</p>
+        <div id="entries"></div>
+        <button id="send" class="primary" type="submit">送出檔案</button>
+        <button id="finish-partial" class="secondary mt-2" type="button" hidden>查看已上傳收據</button>
+      </section>
+    </form>
+    <section id="success" class="card receipt" tabindex="-1" aria-labelledby="success-heading" hidden>
+      <h2 id="success-heading">上傳完成</h2>
+      <div id="receipts"></div>
+      <div class="button-row">
+        <button id="again" type="button" class="primary">繼續上傳</button>
+        <button id="close" type="button" class="secondary" hidden>關閉視窗</button>
+      </div>
+    </section>
+  </main>
+  <script>
+    'use strict';
+
+    // 部署後只填兩個公開值。API 金鑰與 Messaging API Token 必須留在 GAS。
+    const LIFF_ID = 'YOUR_LIFF_ID';
+    const GAS_URL = 'YOUR_GAS_WEB_APP_EXEC_URL';
+
+    const MAX_BYTES = 15 * 1024 * 1024;
+    const ALLOWED = new Set('doc docx xls xlsx pdf jpg jpeg png gif webp heic heif avif bmp tif tiff ico jfif dng'.split(' '));
+    const el = id => document.getElementById(id);
+    let profile;
+    let entries = [];
+    let busy = false;
+
+    function status(message, error = false) {
+      el('status').hidden = !message;
+      el('status').classList.toggle('error', error);
+      el('status').textContent = message;
+    }
+
+    function option(value, label) {
+      return new Option(label, value);
+    }
+
+    async function request(data) {
+      const idToken = liff.getIDToken();
+      if (!idToken) throw new Error('請重新開啟收件頁，完成 LINE 登入。');
+      let response;
+      try {
+        response = await fetch(GAS_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify(Object.assign({}, data, { idToken })),
+          credentials: 'omit',
+          redirect: 'follow',
+          cache: 'no-store',
+          signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(150000) : undefined
+        });
+      } catch (_) {
+        throw new Error('連線中斷或逾時，請重試這份檔案。');
+      }
+      let payload;
+      try { payload = await response.json(); } catch (_) {
+        throw new Error('收件服務未回傳有效資料，請聯絡召集人。');
+      }
+      if (!response.ok || payload.status !== 'success') throw new Error(payload.message || '操作未完成，請稍後再試。');
+      return payload;
+    }
+
+    async function initialize() {
+      el('reload').hidden = true;
+      status('正在連線至 LINE…');
+      try {
+        if (!/^[0-9]+-[A-Za-z0-9]+$/.test(LIFF_ID) || !/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(GAS_URL)) {
+          throw new Error('收件頁尚未完成部署，請聯絡召集人。');
+        }
+        if (!window.liff) throw new Error('LINE 登入元件載入失敗，請重新連線。');
+        await liff.init({ liffId: LIFF_ID });
+        if (!liff.isLoggedIn()) {
+          liff.login({ redirectUri: location.origin + location.pathname });
+          return;
+        }
+        profile = await request({ action: 'init' });
+        if (!profile.isBound && !profile.teacherList.length) {
+          throw new Error('目前無可綁定的教師名單，請聯絡召集人。');
+        }
+        el('teacher').replaceChildren(option('', '請選擇教師姓名'),
+          ...profile.teacherList.map(teacher => option(teacher.id, teacher.group ? teacher.name + '｜' + teacher.group : teacher.name)));
+        el('task').replaceChildren(option('', '請選擇繳交項目'),
+          ...profile.openTasks.map(task => option(task.taskId, task.taskName)));
+        el('close').hidden = !liff.isInClient();
+        el('upload-form').hidden = false;
+        renderIdentity();
+        renderEntries();
+        status('');
+      } catch (error) {
+        status(error.message || '無法連至 LINE 或收件服務。', true);
+        el('reload').hidden = false;
+      }
+    }
+
+    function renderIdentity() {
+      const bound = profile.isBound;
+      el('identity').textContent = bound ? '教師姓名　' + profile.teacherName : '';
+      el('identity').hidden = !bound;
+      el('teacher-fields').hidden = bound;
+      el('teacher').required = !bound;
+      el('binding-fields').hidden = bound || !profile.requiresBindCode;
+      el('bind-code').required = !bound && profile.requiresBindCode;
+    }
+
+    function addFiles(event) {
+      const rejected = [];
+      for (const file of event.target.files) {
+        const dot = file.name.lastIndexOf('.');
+        const ext = dot > 0 ? file.name.slice(dot + 1).toLowerCase() : '';
+        if (!ALLOWED.has(ext) || file.size > MAX_BYTES || !file.size) {
+          rejected.push(file.name);
+          continue;
+        }
+        entries.push({ file, ext, name: file.name.slice(0, dot), id: crypto.randomUUID(), error: '', receipt: null });
+      }
+      event.target.value = '';
+      renderEntries();
+      status(rejected.length ? '無法加入（格式不支援、空檔或超過 15 MB） ' + rejected.join('、') : '', rejected.length > 0);
+    }
+
+    function make(tag, className, content) {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (content) node.textContent = content;
+      return node;
+    }
+
+    function renderEntries() {
+      el('entries').replaceChildren(...entries.map((entry, index) => {
+        const card = make('div', 'entry');
+        const head = make('div', 'entry-title');
+        head.append(make('p', '', entry.file.name));
+        if (!entry.receipt) {
+          const remove = make('button', 'remove', '移除');
+          remove.type = 'button';
+          remove.disabled = busy;
+          remove.setAttribute('aria-label', '移除 ' + entry.file.name);
+          remove.addEventListener('click', () => {
+            entries = entries.filter(item => item !== entry);
+            if (entries.length && entries.every(item => item.receipt)) showReceipts();
+            else renderEntries();
+          });
+          head.append(remove);
+        }
+        card.append(head);
+        const label = make('label', 'hint', '儲存檔名');
+        label.htmlFor = 'name-' + index;
+        const rename = make('div', 'rename');
+        const input = make('input');
+        input.type = 'text';
+        input.id = label.htmlFor;
+        input.maxLength = Math.max(100, entry.name.length);
+        input.required = true;
+        input.value = entry.name;
+        input.disabled = busy || Boolean(entry.receipt);
+        input.addEventListener('input', () => { entry.name = input.value; });
+        rename.append(input, make('span', 'extension', '.' + entry.ext));
+        card.append(label, rename);
+        if (entry.receipt) card.append(make('p', 'hint', '已上傳'));
+        if (entry.error) card.append(make('p', 'hint file-error', entry.error));
+        return card;
+      }));
+      const partial = entries.some(entry => entry.receipt);
+      el('teacher').disabled = busy || partial;
+      el('bind-code').disabled = busy || partial;
+      el('task').disabled = busy || partial;
+      el('file-input').disabled = busy || partial;
+      el('file-picker').hidden = partial;
+      el('send').disabled = busy || !entries.some(entry => !entry.receipt);
+      el('send').textContent = entries.some(entry => entry.error) ? '重試未完成的檔案' : '送出檔案';
+      el('finish-partial').hidden = busy || !partial || entries.every(entry => entry.receipt);
+    }
+
+    function readBase64(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result).split(',')[1]);
+        reader.onerror = reader.onabort = () => reject(new Error('無法讀取檔案。'));
+        reader.readAsDataURL(file);
+      });
+    }
+
+    async function upload(event) {
+      event.preventDefault();
+      if (busy) return;
+      const queue = entries.filter(entry => !entry.receipt);
+      if (!queue.length) return;
+      if (queue.some(entry => !entry.name.trim())) {
+        status('每份檔案都需要填寫儲存檔名。', true);
+        return;
+      }
+      busy = true;
+      queue.forEach(entry => { entry.error = ''; });
+      renderEntries();
+      const common = { action: 'upload', teacherId: profile.teacherId || el('teacher').value,
+        bindCode: el('bind-code').value.trim(), taskId: el('task').value };
+      for (const [index, entry] of queue.entries()) {
+        status('正在上傳第 ' + (index + 1) + '／' + queue.length + ' 份檔案…');
+        try {
+          entry.receipt = await request(Object.assign({}, common, {
+            uploadId: entry.id, originalFileName: entry.file.name, customFileName: entry.name,
+            fileExtension: entry.ext, mimeType: entry.file.type, base64Data: await readBase64(entry.file)
+          }));
+          if (!profile.isBound) {
+            const teacher = profile.teacherList.find(item => item.id === common.teacherId);
+            profile.isBound = true;
+            profile.teacherId = common.teacherId;
+            profile.teacherName = teacher ? teacher.name : '';
+            el('bind-code').value = '';
+            renderIdentity();
+          }
+        } catch (error) {
+          entry.error = error.message;
+        }
+        renderEntries();
+      }
+      busy = false;
+      renderEntries();
+      if (entries.every(entry => entry.receipt)) showReceipts();
+      else status('有檔案尚未完成上傳。請查看各檔案的訊息後重試。', true);
+    }
+
+    function showReceipts() {
+      const completed = entries.filter(entry => entry.receipt);
+      el('success-heading').textContent = completed.length === entries.length ?
+        '已收到 ' + completed.length + ' 份檔案' : '已收到 ' + completed.length + ' 份，另有 ' + (entries.length - completed.length) + ' 份未完成';
+      el('receipts').replaceChildren(...completed.map(({ receipt }) => {
+        const card = make('div', 'entry');
+        card.append(make('p', 'receipt-name', receipt.savedFileName));
+        const details = make('dl');
+        for (const [label, value] of [['歸檔位置', receipt.folderName], ['上傳時間', receipt.uploadedAt],
+          ['狀態', receipt.sortStatus === 'PENDING_AI' ? '待 AI 整理' : '已歸檔']]) {
+          details.append(make('dt', '', label), make('dd', '', value));
+        }
+        card.append(details);
+        return card;
+      }));
+      status('');
+      el('upload-form').hidden = true;
+      el('success').hidden = false;
+      el('success').focus();
+    }
+
+    function continueUpload() {
+      entries = entries.filter(entry => !entry.receipt);
+      el('success').hidden = true;
+      el('upload-form').hidden = false;
+      renderEntries();
+      el(entries.length ? 'send' : 'file-input').focus();
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+      el('reload').addEventListener('click', () => location.reload());
+      el('file-input').addEventListener('change', addFiles);
+      el('upload-form').addEventListener('submit', upload);
+      el('task').addEventListener('change', () => {
+        const selected = profile.openTasks.find(task => task.taskId === el('task').value);
+        el('deadline').textContent = selected && selected.deadline ? '截止日期 ' + selected.deadline : '';
+      });
+      el('again').addEventListener('click', continueUpload);
+      el('finish-partial').addEventListener('click', showReceipts);
+      el('close').addEventListener('click', () => liff.closeWindow());
+      initialize();
+    });
+  </script>
+</body>
+</html>
