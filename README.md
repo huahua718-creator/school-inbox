@@ -43,6 +43,12 @@
 
 LIFF 初始化和上傳皆採用 POST `text/plain;charset=utf-8`。LINE ID token 放在請求本文，由 GAS 向 LINE 驗證。對 `/exec` 發送 GET 可確認服務的基本回應。
 
+## 接入現有通知 Bot
+
+本專案的正式入口為 [教師收件](https://school-inbox-xi.vercel.app/)，可填入新 LIFF 的 Endpoint URL。
+
+[既有通知 Bot 的快捷選單](https://github.com/huahua718-creator/linebot-shcool-notifier/blob/400c2b6017bf1537a6af2aaeeb96ca7f9401c9db/src/Code.gs#L1529-L1575) 使用 `getQuickReplyForUser()` 產生按鈕。要放進 Bot 對話，可新增「上傳文件」URI 按鈕，連到 `https://liff.line.me/{收件 LIFF ID}`。也可以在 LINE Official Account Manager 的圖文選單加同一連結。發文入口使用既有 LIFF ID，收件入口使用另一個 LIFF ID，兩者可建在同一 LINE Login 頻道。收件後端使用自己的 Apps Script 部署及收件試算表。
+
 ## 排程與歸檔
 
 - 先在 GAS 執行 `updateMissingReport()` 建立第一份統計。由後續維護專案的帳戶執行一次 `installTriggers()`。
