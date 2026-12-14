@@ -12,63 +12,63 @@ const GEMINI_INLINE_TYPES = ['application/pdf', 'image/jpeg', 'image/png', 'imag
 function organizeInbox() {
   // 預留執行時間給最後一次 Gemini 請求及 Drive 寫入。
   const stopAt = Date.now() + 210000;
-  const db = db_();
-  const cfg = config_(db);
-  const subjects = activeSubjects_(db);
-  const subjectsById = new Map(subjects.map(s => [s.subject_id, s]));
-  const sheet = sheet_(db, '收件紀錄');
-  const pending = rows_(db, '收件紀錄').filter(row => row.sort_status === 'PENDING_AI' && row.file_id);
-  const byId = new Map(pending.map(row => [String(row.file_id), row]));
+  const master = masterDb_();
+  const masterCfg = masterConfig_(master);
+  const subjects = activeSubjects_(master);
   let processed = 0;
 
-  // 動作已寫入備註（第 10 欄 sort_status）但尚未更新欄位時，接續完成歸檔。
-  if (pending.length) {
-    const notes = sheet.getRange(2, 10, sheet.getLastRow() - 1, 1).getNotes();
-    for (const row of pending) {
-      if (processed >= 20 || Date.now() >= stopAt) return;
-      const note = notes[row.rowNumber - 2][0];
-      if (!note) continue;
-      const sid = String(row.subject_id || '').trim().toUpperCase();
-      if (!subjectsById.has(sid)) continue;
-      processed++;
-      byId.delete(String(row.file_id));
-      try {
-        const plan = JSON.parse(note);
-        finishSort_(sheet, row, DriveApp.getFileById(String(row.file_id)), DriveApp.getFolderById(plan.id), sid);
-      } catch (error) {
-        recordAiError_(sid, String(row.file_id), row.saved_filename, error);
-      }
-    }
-  }
-
-  // 逐科整理各科待整理資料夾，AI 僅在本科收件資料夾內分類。
   for (const subject of subjects) {
     if (processed >= 20 || Date.now() >= stopAt) return;
-    if (!subject.drive_folder_id) continue;
-    let root;
+    if (!subject.spreadsheet_id) continue;
+    let subDb, subCfg, root;
     try {
-      root = subjectRootFolder_(subject);
+      subDb = subjectDb_(subject);
+      subCfg = subjectConfig_(subDb, masterCfg);
+      root = subjectRootFolder_(subCfg, subject.subject_name);
     } catch (error) {
-      console.warn('跳過無法存取之科別資料夾 %s：%s', subject.subject_id, error.message);
+      console.warn('AI 整理略過科別 %s：%s', subject.subject_id, error.message);
       continue;
     }
-    const inbox = child_(root, cfg.INBOX_FOLDER_NAME, false);
+
+    const sheet = sheet_(subDb, '收件紀錄');
+    const pending = rows_(subDb, '收件紀錄', SUBJECT_SCHEMA).filter(row => row.sort_status === 'PENDING_AI' && row.file_id);
+    const byId = new Map(pending.map(row => [String(row.file_id), row]));
+
+    // 動作已寫入備註（第 9 欄 sort_status）但尚未更新欄位時，接續完成歸檔。
+    if (pending.length) {
+      const notes = sheet.getRange(2, 9, sheet.getLastRow() - 1, 1).getNotes();
+      for (const row of pending) {
+        if (processed >= 20 || Date.now() >= stopAt) return;
+        const note = notes[row.rowNumber - 2][0];
+        if (!note) continue;
+        processed++;
+        byId.delete(String(row.file_id));
+        try {
+          const plan = JSON.parse(note);
+          finishSort_(sheet, row, DriveApp.getFileById(String(row.file_id)), DriveApp.getFolderById(plan.id), subject.subject_id);
+        } catch (error) {
+          recordAiError_(subject.subject_id, String(row.file_id), row.saved_filename, error);
+        }
+      }
+    }
+
+    const inbox = child_(root, subCfg.INBOX_FOLDER_NAME, false);
     if (!inbox) continue;
 
     const files = inbox.getFiles();
     while (files.hasNext() && processed < 20 && Date.now() < stopAt) {
       const file = files.next();
       const row = byId.get(file.getId());
-      if (!row || String(row.subject_id || '').trim().toUpperCase() !== subject.subject_id) continue;
+      if (!row) continue;
       processed++;
       try {
         const names = [];
         const folders = root.getFolders();
         while (folders.hasNext()) {
           const name = folders.next().getName();
-          if (name !== cfg.INBOX_FOLDER_NAME) names.push(name);
+          if (name !== subCfg.INBOX_FOLDER_NAME) names.push(name);
         }
-        const decision = classify_(file, row, names, cfg, subject.subject_name);
+        const decision = classify_(file, row, names, masterCfg, subCfg, subject.subject_name);
         withLock_(() => {
           let target = child_(root, decision.name, false);
           if (!target && decision.create) {
@@ -80,7 +80,7 @@ function organizeInbox() {
             }));
           }
           if (!target) throw new Error('Gemini 選擇的資料夾已不存在。');
-          sheet.getRange(row.rowNumber, 10).setNote(JSON.stringify({ id: target.getId(), subjectId: subject.subject_id }));
+          sheet.getRange(row.rowNumber, 9).setNote(JSON.stringify({ id: target.getId() }));
           SpreadsheetApp.flush();
           finishSort_(sheet, row, file, target, subject.subject_id);
         });
@@ -91,15 +91,15 @@ function organizeInbox() {
   }
 }
 
-function classify_(file, row, names, cfg, subjectName) {
+function classify_(file, row, names, masterCfg, subCfg, subjectName) {
   const parts = [{ text: JSON.stringify({
-    subject: subjectName || row.subject_id,
+    subject: subjectName,
     fileName: row.saved_filename,
     teacher: row.teacher_name,
     existingFolders: names
   }) }];
   const mime = file.getMimeType();
-  if (bool_(cfg.AI_INCLUDE_FILE_CONTENT) && file.getSize() < 5 * 1024 * 1024 && GEMINI_INLINE_TYPES.includes(mime)) {
+  if (bool_(masterCfg.AI_INCLUDE_FILE_CONTENT) && file.getSize() < 5 * 1024 * 1024 && GEMINI_INLINE_TYPES.includes(mime)) {
     parts.push({ inlineData: { mimeType: mime, data: Utilities.base64Encode(file.getBlob().getBytes()) } });
   }
   const choice = gemini_(
@@ -110,7 +110,7 @@ function classify_(file, row, names, cfg, subjectName) {
     parts, SORT_SCHEMA
   );
   const name = choice && choice.target_folder_name;
-  if (typeof name !== 'string' || !name || name === cfg.INBOX_FOLDER_NAME ||
+  if (typeof name !== 'string' || !name || name === subCfg.INBOX_FOLDER_NAME ||
       typeof choice.reason !== 'string' || Array.from(choice.reason).length > 20 || !choice.reason.trim()) {
     throw new Error('Gemini 分類回傳欄位不符。');
   }
@@ -121,7 +121,7 @@ function classify_(file, row, names, cfg, subjectName) {
 }
 
 function finishSort_(sheet, row, file, target, subjectId) {
-  if (String(sheet.getRange(row.rowNumber, 8).getValue()) !== file.getId()) {
+  if (String(sheet.getRange(row.rowNumber, 7).getValue()) !== file.getId()) {
     throw new Error('收件紀錄列已變動。');
   }
   const parents = file.getParents();
@@ -130,10 +130,9 @@ function finishSort_(sheet, row, file, target, subjectId) {
     if (parents.next().getId() === target.getId()) alreadyMoved = true;
   }
   if (!alreadyMoved) file.moveTo(target);
-  const cell = sheet.getRange(row.rowNumber, 10, 1, 3);
-  cell.setValues([['SORTED', literal_(target.getName()), literal_(target.getId())]]);
+  sheet.getRange(row.rowNumber, 9, 1, 3).setValues([['SORTED', literal_(target.getName()), literal_(target.getId())]]);
   SpreadsheetApp.flush();
-  sheet.getRange(row.rowNumber, 10).clearNote();
+  sheet.getRange(row.rowNumber, 9).clearNote();
   props_().deleteProperty('AI_ERROR_' + subjectId + '_' + file.getId());
 }
 

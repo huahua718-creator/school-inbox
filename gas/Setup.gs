@@ -1,99 +1,134 @@
-// 在 Apps Script 編輯器手動執行。保留既有內容，遇到欄位不符會停下。
 function setupSheets() {
+  setupMasterSheet();
+  setupAllSubjectSheets();
+}
+
+function setupMasterSheet() {
   withLock_(() => {
-    const db = db_();
-    const tabs = db.getSheets();
-    if (tabs.length === 1 && tabs[0].getLastRow() === 0 && !db.getSheetByName('科別與召集人') &&
-        !Object.prototype.hasOwnProperty.call(SCHEMA, tabs[0].getName())) {
-      tabs[0].setName('科別與召集人');
-    }
+    const db = masterDb_();
     db.setSpreadsheetTimeZone(TZ);
-    Object.keys(SCHEMA).forEach(name => {
-      const sheet = db.getSheetByName(name) || db.insertSheet(name);
-      const headers = SCHEMA[name];
-      const range = sheet.getRange(1, 1, 1, headers.length);
-      if (sheet.getLastRow() === 0) {
-        range.setValues([headers]).setFontWeight('bold').setBackground('#d9eee5');
-        sheet.setFrozenRows(1);
-      } else if (JSON.stringify(range.getValues()[0]) !== JSON.stringify(headers)) {
-        throw new Error(name + ' 的標題與規格不符，請先確認既有資料。');
-      }
-    });
+    ensureSchemaSheets_(db, MASTER_SCHEMA);
 
-    // 若「科別與召集人」尚無資料列，填入預設六科範本
-    const subjectSheet = sheet_(db, '科別與召集人');
-    if (subjectSheet.getLastRow() === 1) {
-      subjectSheet.getRange(2, 1, DEFAULT_SUBJECTS.length, SCHEMA['科別與召集人'].length).setValues(DEFAULT_SUBJECTS);
+    const subSheet = sheet_(db, '科別總控表');
+    if (subSheet.getLastRow() === 1) {
+      subSheet.getRange(2, 1, DEFAULT_SUBJECTS.length, MASTER_SCHEMA['科別總控表'].length).setValues(DEFAULT_SUBJECTS);
     }
 
-    const config = sheet_(db, '系統設定');
-    const existing = new Set(rows_(db, '系統設定').map(row => row.Key));
-    const defaults = Object.entries(DEFAULT_CONFIG).filter(([key]) => !existing.has(key));
-    if (defaults.length) config.getRange(config.getLastRow() + 1, 1, defaults.length, 2).setValues(defaults);
-
-    sheet_(db, '收件紀錄').getRange('A2:A').setNumberFormat('yyyy-mm-dd hh:mm:ss');
-    sheet_(db, '收件項目').getRange('E2:E').setNumberFormat('yyyy-mm-dd');
-    sheet_(db, '缺交統計').getRange('A2:A').setNumberFormat('yyyy-mm-dd');
-    sheet_(db, '缺交統計').getRange('E2:E').setNumberFormat('yyyy-mm-dd');
-    sheet_(db, '學校公告').getRange('A2:A').setNumberFormat('yyyy-mm-dd');
+    const cfgSheet = sheet_(db, '系統設定');
+    const existingKeys = new Set(rows_(db, '系統設定', MASTER_SCHEMA).map(row => String(row.Key).trim()));
+    const missingCfg = Object.keys(DEFAULT_MASTER_CONFIG)
+      .filter(key => !existingKeys.has(key))
+      .map(key => [key, DEFAULT_MASTER_CONFIG[key]]);
+    if (missingCfg.length) {
+      cfgSheet.getRange(cfgSheet.getLastRow() + 1, 1, missingCfg.length, 2).setValues(missingCfg);
+    }
+    sheet_(db, '全校公告').getRange('A2:A').setNumberFormat('yyyy-mm-dd');
   });
 }
 
-// 僅為沒有現行綁定碼的教師生成代碼。請從執行記錄私下交給本人。
-function generateTeacherBindingCodes() {
+function setupAllSubjectSheets() {
   withLock_(() => {
-    const db = db_();
-    const sheet = sheet_(db, '教師名單');
-    let created = 0;
-    activeTeachers_(db).filter(row => !row.line_user_id).forEach(row => {
-      const cell = sheet.getRange(row.rowNumber, 3);
-      if (cell.getNote()) return;
-      const code = Utilities.getUuid().replace(/-/g, '').slice(0, 16).toUpperCase();
-      cell.setNote(hash_(code));
-      console.log('%s（%s｜%s） %s', row.name, row.teacher_id, row.group || '未設科別', code);
-      created++;
+    const master = masterDb_();
+    const subjects = activeSubjects_(master);
+    subjects.forEach(subject => {
+      if (!subject.spreadsheet_id) return;
+      try {
+        setupSubjectSheet_(subjectDb_(subject));
+        console.log('已初始化科別試算表：%s (%s)', subject.subject_name, subject.subject_id);
+      } catch (error) {
+        console.warn('跳過科別試算表 %s：%s', subject.subject_id, error.message);
+      }
     });
-    console.log('生成 %s 組首次綁定碼。', created);
+  });
+}
+
+function setupSubjectSheet_(subDb) {
+  subDb.setSpreadsheetTimeZone(TZ);
+  ensureSchemaSheets_(subDb, SUBJECT_SCHEMA);
+  const cfgSheet = sheet_(subDb, '系統設定');
+  const existingKeys = new Set(rows_(subDb, '系統設定', SUBJECT_SCHEMA).map(row => String(row.Key).trim()));
+  const missingCfg = Object.keys(DEFAULT_SUBJECT_CONFIG)
+    .filter(key => !existingKeys.has(key))
+    .map(key => [key, DEFAULT_SUBJECT_CONFIG[key]]);
+  if (missingCfg.length) {
+    cfgSheet.getRange(cfgSheet.getLastRow() + 1, 1, missingCfg.length, 2).setValues(missingCfg);
+  }
+  sheet_(subDb, '收件項目').getRange('D2:D').setNumberFormat('yyyy-mm-dd');
+  sheet_(subDb, '收件紀錄').getRange('A2:A').setNumberFormat('yyyy-mm-dd hh:mm:ss');
+  sheet_(subDb, '缺交統計').getRange('A2:A').setNumberFormat('yyyy-mm-dd');
+  sheet_(subDb, '缺交統計').getRange('D2:D').setNumberFormat('yyyy-mm-dd');
+  sheet_(subDb, '本科公告').getRange('A2:A').setNumberFormat('yyyy-mm-dd');
+}
+
+function ensureSchemaSheets_(db, schema) {
+  const names = Object.keys(schema);
+  const blanks = db.getSheets().filter(sheet => !names.includes(sheet.getName()) && sheet.getLastRow() === 0);
+  names.forEach(name => {
+    let sheet = db.getSheetByName(name);
+    if (!sheet) sheet = blanks.length ? blanks.shift().setName(name) : db.insertSheet(name);
+    const headers = schema[name];
+    const range = sheet.getRange(1, 1, 1, headers.length);
+    if (sheet.getLastRow() === 0) {
+      range.setValues([headers]).setFontWeight('bold').setBackground('#d9eee5');
+    } else {
+      const current = range.getValues()[0];
+      headers.forEach((h, idx) => {
+        if (!current[idx]) sheet.getRange(1, idx + 1).setValue(h).setFontWeight('bold').setBackground('#d9eee5');
+      });
+    }
+    sheet.setFrozenRows(1);
+  });
+}
+
+function generateTeacherBindingCodes() {
+  return withLock_(() => {
+    const master = masterDb_();
+    const subjects = activeSubjects_(master);
+    const issued = [];
+    subjects.forEach(subject => {
+      if (!subject.spreadsheet_id) return;
+      let subDb;
+      try { subDb = subjectDb_(subject); } catch (e) { return; }
+      const sheet = sheet_(subDb, '教師名單');
+      activeTeachers_(subDb).forEach(row => {
+        if (row.line_user_id) return;
+        const cell = sheet.getRange(row.rowNumber, 3);
+        if (cell.getNote()) return;
+        const code = hash_(Utilities.getUuid() + ':' + subject.subject_id + ':' + row.teacher_id + ':' + Date.now())
+          .replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 16);
+        const hexCode = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, code + ':' + Utilities.getUuid())
+          .slice(0, 8).map(n => ('0' + (n & 255).toString(16)).slice(-2)).join('').toUpperCase();
+        cell.setNote(hash_(hexCode));
+        issued.push('[' + subject.subject_name + '] ' + row.teacher_id + ' ' + row.name + ' -> ' + hexCode);
+      });
+    });
+    console.log(issued.length ? '新產生綁定碼（請個別交給教師）：\n' + issued.join('\n') : '目前無待發碼的在職教師。');
+    return issued.length;
   });
 }
 
 function installTriggers() {
-  const lock = LockService.getUserLock();
-  lock.waitLock(15000);
-  try {
-    const existing = ScriptApp.getProjectTriggers().filter(trigger => trigger.getHandlerFunction() === 'runScheduledJobs');
-    if (!existing.length) ScriptApp.newTrigger('runScheduledJobs').timeBased().everyMinutes(5).create();
-    existing.slice(1).forEach(trigger => ScriptApp.deleteTrigger(trigger));
-  } finally {
-    lock.releaseLock();
-  }
+  ScriptApp.getProjectTriggers().forEach(trigger => {
+    if (trigger.getHandlerFunction() === 'runScheduledJobs') ScriptApp.deleteTrigger(trigger);
+  });
+  ScriptApp.newTrigger('runScheduledJobs').timeBased().everyMinutes(5).create();
 }
 
-// 每五分鐘讀取台灣當地時間。確認 AI 批次結束後，才於 18:10 或稍後統計。
 function runScheduledJobs() {
-  const lock = LockService.getUserLock();
-  if (!lock.tryLock(1000)) return;
-  try {
-    const now = new Date();
-    const today = date_(now);
-    const time = Utilities.formatDate(now, TZ, 'HHmm');
-    const state = props_();
-    if (time >= '0800' && time < '1200') runOnce_('REPORT_AM', today, sendDailyReport);
-    if (time >= '1700' && time < '1800') runOnce_('REPORT_PM', today, sendDailyReport);
-    if (time >= '1800') {
-      runOnce_('ORGANIZER', today, organizeInbox);
-      if (time >= '1810' && state.getProperty('RAN_ORGANIZER') === today) {
-        runOnce_('MISSING', today, updateMissingReport);
-      }
-    }
-  } finally {
-    lock.releaseLock();
+  const now = new Date();
+  const today = date_(now);
+  const minute = Number(Utilities.formatDate(now, TZ, 'H')) * 60 + Number(Utilities.formatDate(now, TZ, 'm'));
+  if (minute >= 480 && minute < 540) runOnce_('MORNING', today, () => sendDailyReport(today, 'MORNING'));
+  if (minute >= 1020 && minute < 1080) runOnce_('EVENING', today, () => sendDailyReport(today, 'EVENING'));
+  if (minute >= 1080 && minute < 1140) runOnce_('ORGANIZE', today, organizeInbox);
+  if (minute >= 1090 && minute < 1160 && props_().getProperty('JOB_ORGANIZE') === today) {
+    runOnce_('MISSING', today, updateMissingReport);
   }
 }
 
-function runOnce_(job, today, callback) {
-  const key = 'RAN_' + job;
+function runOnce_(name, today, fn) {
+  const key = 'JOB_' + name;
   if (props_().getProperty(key) === today) return;
-  callback(today, job);
+  fn();
   props_().setProperty(key, today);
 }

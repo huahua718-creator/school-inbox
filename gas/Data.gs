@@ -1,26 +1,43 @@
-// 欄位順序與「教師收件 LIFF 多科分流規格」一致。初次綁定碼、上傳識別碼與分科公告已讀狀態使用儲存格備註。
+// 架構：1 張管理者「總控試算表」（SPREADSHEET_ID）＋ 各科召集人獨立維護的「科別收件試算表」。
+// 初次綁定碼、上傳識別碼、AI 歸檔計畫與全校公告分科已讀狀態皆使用儲存格備註。
 const TZ = 'Asia/Taipei';
-const SCHEMA = {
-  '科別與召集人': ['subject_id', 'subject_name', 'coordinator_name', 'drive_folder_id', 'report_line_user_id', 'report_email', 'report_channel', 'active'],
-  '教師名單': ['teacher_id', 'name', 'line_user_id', 'group', 'active'],
-  '收件項目': ['subject_id', 'task_id', 'task_name', 'target_folder_name', 'deadline', 'status', 'required_teachers'],
-  '收件紀錄': ['timestamp', 'subject_id', 'teacher_id', 'teacher_name', 'task_id', 'original_filename', 'saved_filename', 'file_id', 'file_url', 'sort_status', 'folder_name', 'drive_folder_id'],
-  '缺交統計': ['check_date', 'subject_id', 'task_id', 'task_name', 'deadline', 'submitted_count', 'missing_count', 'missing_names'],
-  '學校公告': ['date', 'subject_id', 'source', 'content', 'is_reported'],
+
+const MASTER_SCHEMA = {
+  '科別總控表': ['subject_id', 'subject_name', 'coordinator_name', 'spreadsheet_id', 'active'],
+  '全校公告': ['date', 'subject_id', 'source', 'content', 'is_reported'],
   '系統設定': ['Key', 'Value']
 };
+
+const SUBJECT_SCHEMA = {
+  '教師名單': ['teacher_id', 'name', 'line_user_id', 'group', 'active'],
+  '收件項目': ['task_id', 'task_name', 'target_folder_name', 'deadline', 'status', 'required_teachers'],
+  '收件紀錄': ['timestamp', 'teacher_id', 'teacher_name', 'task_id', 'original_filename', 'saved_filename', 'file_id', 'file_url', 'sort_status', 'folder_name', 'drive_folder_id'],
+  '缺交統計': ['check_date', 'task_id', 'task_name', 'deadline', 'submitted_count', 'missing_count', 'missing_names'],
+  '本科公告': ['date', 'source', 'content', 'is_reported'],
+  '系統設定': ['Key', 'Value']
+};
+
 const DEFAULT_SUBJECTS = [
-  ['CHI', '國文科', '', '', '', '', 'LINE', true],
-  ['ENG', '英文科', '', '', '', '', 'LINE', true],
-  ['MATH', '數學科', '', '', '', '', 'LINE', true],
-  ['SOC', '社會科', '', '', '', '', 'LINE', true],
-  ['SCI', '自然科', '', '', '', '', 'LINE', true],
-  ['ART', '藝能科', '', '', '', '', 'LINE', true]
+  ['CHI', '國文科', '', '', true],
+  ['ENG', '英文科', '', '', true],
+  ['MATH', '數學科', '', '', true],
+  ['SOC', '社會科', '', '', true],
+  ['SCI', '自然科', '', '', true],
+  ['ART', '藝能科', '', '', true]
 ];
-const DEFAULT_CONFIG = {
+
+const DEFAULT_MASTER_CONFIG = {
   INBOX_FOLDER_NAME: '_待整理_Inbox',
   REQUIRE_BIND_CODE: 'TRUE',
   AI_INCLUDE_FILE_CONTENT: 'FALSE'
+};
+
+const DEFAULT_SUBJECT_CONFIG = {
+  DRIVE_FOLDER_ID: '',
+  REPORT_LINE_USER_ID: '',
+  REPORT_EMAIL: '',
+  REPORT_CHANNEL: 'LINE',
+  INBOX_FOLDER_NAME: ''
 };
 
 function props_() {
@@ -33,21 +50,32 @@ function property_(key) {
   return value;
 }
 
-function db_() {
+function masterDb_() {
   return SpreadsheetApp.openById(property_('SPREADSHEET_ID'));
+}
+
+function subjectDb_(subject) {
+  if (!subject || !subject.spreadsheet_id) {
+    throw new PublicError('此科別尚未設定獨立試算表，請聯絡管理者或召集人。');
+  }
+  try {
+    return SpreadsheetApp.openById(subject.spreadsheet_id);
+  } catch (e) {
+    throw new PublicError('無法存取「' + (subject.subject_name || subject.subject_id) + '」試算表（請確認已授權編輯權限），請聯絡召集人。');
+  }
 }
 
 function sheet_(db, name) {
   const sheet = db.getSheetByName(name);
-  if (!sheet) throw new Error('找不到工作表 ' + name + '，請執行 setupSheets。');
+  if (!sheet) throw new Error('找不到工作表 ' + name + '，請先執行初始化函式。');
   return sheet;
 }
 
-function rows_(db, name) {
+function rows_(db, name, schema) {
+  const headers = (schema || SUBJECT_SCHEMA)[name] || MASTER_SCHEMA[name];
   const sheet = sheet_(db, name);
   const count = sheet.getLastRow() - 1;
   if (count < 1) return [];
-  const headers = SCHEMA[name];
   return sheet.getRange(2, 1, count, headers.length).getValues().map((values, index) => {
     const row = { rowNumber: index + 2 };
     headers.forEach((key, column) => { row[key] = values[column]; });
@@ -55,12 +83,26 @@ function rows_(db, name) {
   });
 }
 
-function config_(db) {
-  const cfg = Object.assign({}, DEFAULT_CONFIG);
-  rows_(db, '系統設定').forEach(row => {
+function masterConfig_(masterDb) {
+  const cfg = Object.assign({}, DEFAULT_MASTER_CONFIG);
+  rows_(masterDb, '系統設定', MASTER_SCHEMA).forEach(row => {
     const key = String(row.Key).trim();
     if (Object.prototype.hasOwnProperty.call(cfg, key)) cfg[key] = String(row.Value).trim();
   });
+  return cfg;
+}
+
+function subjectConfig_(subDb, masterCfg) {
+  const cfg = Object.assign({}, DEFAULT_SUBJECT_CONFIG);
+  rows_(subDb, '系統設定', SUBJECT_SCHEMA).forEach(row => {
+    const key = String(row.Key).trim();
+    if (Object.prototype.hasOwnProperty.call(cfg, key)) cfg[key] = String(row.Value).trim();
+  });
+  if (!cfg.INBOX_FOLDER_NAME && masterCfg) {
+    cfg.INBOX_FOLDER_NAME = masterCfg.INBOX_FOLDER_NAME || '_待整理_Inbox';
+  }
+  if (!cfg.REPORT_CHANNEL) cfg.REPORT_CHANNEL = 'LINE';
+  cfg.REPORT_CHANNEL = cfg.REPORT_CHANNEL.toUpperCase();
   return cfg;
 }
 
@@ -76,40 +118,36 @@ function parseTeacherIds_(value) {
   ));
 }
 
-function activeSubjects_(db) {
-  return rows_(db, '科別與召集人')
+function activeSubjects_(masterDb) {
+  return rows_(masterDb, '科別總控表', MASTER_SCHEMA)
     .filter(row => row.subject_id && row.subject_name && bool_(row.active))
     .map(row => Object.assign({}, row, {
       subject_id: String(row.subject_id).trim().toUpperCase(),
       subject_name: String(row.subject_name).trim(),
       coordinator_name: String(row.coordinator_name || '').trim(),
-      drive_folder_id: String(row.drive_folder_id || '').trim(),
-      report_line_user_id: String(row.report_line_user_id || '').trim(),
-      report_email: String(row.report_email || '').trim(),
-      report_channel: String(row.report_channel || 'LINE').trim().toUpperCase()
+      spreadsheet_id: String(row.spreadsheet_id || '').trim()
     }));
 }
 
-function subjectMap_(db) {
-  return new Map(activeSubjects_(db).map(s => [s.subject_id, s]));
+function subjectMap_(masterDb) {
+  return new Map(activeSubjects_(masterDb).map(s => [s.subject_id, s]));
 }
 
-function activeTeachers_(db) {
-  return rows_(db, '教師名單')
+function activeTeachers_(subDb) {
+  return rows_(subDb, '教師名單', SUBJECT_SCHEMA)
     .filter(row => row.teacher_id && row.name && bool_(row.active))
     .map(row => Object.assign({}, row, {
       teacher_id: String(row.teacher_id).trim(),
       name: String(row.name).trim(),
       line_user_id: String(row.line_user_id || '').trim(),
-      subject_ids: parseCodes_(row.group)
+      group: String(row.group || '').trim()
     }));
 }
 
-function openTasks_(db) {
-  return rows_(db, '收件項目')
-    .filter(row => row.subject_id && row.task_id && row.task_name && String(row.status).trim().toUpperCase() === 'OPEN')
+function openTasks_(subDb) {
+  return rows_(subDb, '收件項目', SUBJECT_SCHEMA)
+    .filter(row => row.task_id && row.task_name && String(row.status).trim().toUpperCase() === 'OPEN')
     .map(row => Object.assign({}, row, {
-      subject_id: String(row.subject_id).trim().toUpperCase(),
       task_id: String(row.task_id).trim(),
       task_name: String(row.task_name).trim(),
       target_folder_name: String(row.target_folder_name || '').trim(),
@@ -117,11 +155,8 @@ function openTasks_(db) {
     }));
 }
 
-function isTeacherEligibleForTask_(teacher, task, subjectsById) {
+function isTeacherEligibleForTask_(teacher, task) {
   if (!teacher || !task) return false;
-  const sid = String(task.subject_id).trim().toUpperCase();
-  if (!subjectsById.has(sid)) return false;
-  if (!teacher.subject_ids.includes(sid)) return false;
   const req = String(task.required_teachers || '').trim();
   if (!req || req.toUpperCase() === 'ALL') return true;
   return parseTeacherIds_(req).includes(teacher.teacher_id);
@@ -135,14 +170,14 @@ function date_(value) {
   return value instanceof Date ? Utilities.formatDate(value, TZ, 'yyyy-MM-dd') : String(value || '').trim();
 }
 
-function subjectRootFolder_(subject) {
-  if (!subject || !subject.drive_folder_id) {
-    throw new PublicError('此科別尚未設定收件資料夾，請聯絡召集人。');
+function subjectRootFolder_(subCfg, subjectName) {
+  if (!subCfg || !subCfg.DRIVE_FOLDER_ID) {
+    throw new PublicError('「' + (subjectName || '本科') + '」尚未設定收件資料夾 ID，請聯絡召集人。');
   }
   try {
-    return DriveApp.getFolderById(subject.drive_folder_id);
+    return DriveApp.getFolderById(subCfg.DRIVE_FOLDER_ID);
   } catch (e) {
-    throw new PublicError('無法存取本科收件資料夾（請確認已授權編輯權限），請聯絡召集人。');
+    throw new PublicError('無法存取「' + (subjectName || '本科') + '」收件資料夾（請確認已授權編輯權限），請聯絡召集人。');
   }
 }
 

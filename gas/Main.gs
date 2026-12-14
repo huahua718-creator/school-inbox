@@ -17,7 +17,7 @@ const IMAGE_TYPES = {
 class PublicError extends Error {}
 
 function doGet() {
-  return json_({ status: 'success', service: 'coordinator-file-helper-multi-subject' });
+  return json_({ status: 'success', service: 'coordinator-file-helper-per-subject-sheets' });
 }
 
 function doPost(e) {
@@ -60,101 +60,129 @@ function verifyLine_(token) {
   return line;
 }
 
-function teacherSubjects_(teacher, subjectsById) {
-  return (teacher.subject_ids || [])
-    .filter(sid => subjectsById.has(sid))
-    .map(sid => ({
-      subjectId: sid,
-      subjectName: subjectsById.get(sid).subject_name
-    }));
-}
-
-function tasksForTeacher_(teacher, allOpenTasks, subjectsById) {
-  const subjects = teacherSubjects_(teacher, subjectsById);
-  const eligible = allOpenTasks
-    .filter(task => task.task_id !== OTHER_TASK_ID && isTeacherEligibleForTask_(teacher, task, subjectsById))
+function tasksForSubjectTeacher_(subject, teacher, subOpenTasks) {
+  return subOpenTasks
+    .filter(task => task.task_id !== OTHER_TASK_ID && isTeacherEligibleForTask_(teacher, task))
     .map(task => ({
+      taskKey: subject.subject_id + '::' + task.task_id,
       taskId: task.task_id,
       taskName: task.task_name,
-      subjectId: task.subject_id,
-      subjectName: subjectsById.get(task.subject_id).subject_name,
+      subjectId: subject.subject_id,
+      subjectName: subject.subject_name,
+      teacherId: teacher.teacher_id,
       deadline: date_(task.deadline)
     }));
-  if (subjects.length > 0) {
-    eligible.push({
-      taskId: OTHER_TASK_ID,
-      taskName: OTHER_TASK_NAME,
-      subjectId: subjects.length === 1 ? subjects[0].subjectId : '',
-      subjectName: subjects.length === 1 ? subjects[0].subjectName : '',
-      deadline: ''
-    });
-  }
-  return eligible;
 }
 
 function init_(line) {
-  const db = db_();
-  const subjectsById = subjectMap_(db);
-  const teachers = activeTeachers_(db);
-  const allOpenTasks = openTasks_(db);
-  const bound = teachers.find(row => row.line_user_id === line.sub);
+  const master = masterDb_();
+  const masterCfg = masterConfig_(master);
+  const subjects = activeSubjects_(master);
+  const boundSubjects = [];
+  const boundTasks = [];
+  const unboundList = [];
+  let boundTeacherName = '';
+  let boundTeacherId = '';
 
-  if (bound) {
-    const mySubjects = teacherSubjects_(bound, subjectsById);
+  subjects.forEach(subject => {
+    if (!subject.spreadsheet_id) return;
+    let subDb;
+    try {
+      subDb = subjectDb_(subject);
+    } catch (error) {
+      console.warn('init 略過無法開啟之科別試算表 %s：%s', subject.subject_id, error.message);
+      return;
+    }
+    const teachers = activeTeachers_(subDb);
+    const open = openTasks_(subDb);
+    const bound = teachers.find(row => row.line_user_id === line.sub);
+    if (bound) {
+      if (!boundTeacherName) {
+        boundTeacherName = bound.name;
+        boundTeacherId = bound.teacher_id;
+      }
+      boundSubjects.push({
+        subjectId: subject.subject_id,
+        subjectName: subject.subject_name,
+        teacherId: bound.teacher_id
+      });
+      tasksForSubjectTeacher_(subject, bound, open).forEach(t => boundTasks.push(t));
+    } else {
+      teachers.filter(row => !row.line_user_id).forEach(row => {
+        const tTasks = tasksForSubjectTeacher_(subject, row, open);
+        tTasks.push({
+          taskKey: 'OTHER',
+          taskId: OTHER_TASK_ID,
+          taskName: OTHER_TASK_NAME,
+          subjectId: subject.subject_id,
+          subjectName: subject.subject_name,
+          teacherId: row.teacher_id,
+          deadline: ''
+        });
+        unboundList.push({
+          key: subject.subject_id + '::' + row.teacher_id,
+          id: row.teacher_id,
+          subjectId: subject.subject_id,
+          subjectName: subject.subject_name,
+          name: row.name,
+          group: subject.subject_name + (row.group ? '・' + row.group : ''),
+          subjects: [{ subjectId: subject.subject_id, subjectName: subject.subject_name, teacherId: row.teacher_id }],
+          openTasks: tTasks
+        });
+      });
+    }
+  });
+
+  if (boundSubjects.length > 0) {
+    boundTasks.push({
+      taskKey: 'OTHER',
+      taskId: OTHER_TASK_ID,
+      taskName: OTHER_TASK_NAME,
+      subjectId: boundSubjects.length === 1 ? boundSubjects[0].subjectId : '',
+      subjectName: boundSubjects.length === 1 ? boundSubjects[0].subjectName : '',
+      teacherId: boundSubjects.length === 1 ? boundSubjects[0].teacherId : '',
+      deadline: ''
+    });
     return {
-      teacherId: bound.teacher_id,
-      teacherName: bound.name,
+      teacherId: boundTeacherId,
+      teacherName: boundTeacherName,
       displayName: line.name || '',
       isBound: true,
-      requiresBindCode: bool_(config_(db).REQUIRE_BIND_CODE),
-      subjects: mySubjects,
+      requiresBindCode: bool_(masterCfg.REQUIRE_BIND_CODE),
+      subjects: boundSubjects,
       teacherList: [],
-      openTasks: tasksForTeacher_(bound, allOpenTasks, subjectsById)
+      openTasks: boundTasks
     };
   }
-
-  // 尚未綁定：列出可綁定教師及其各別所屬科別與可繳項目，方便選擇後立即顯示對應項目
-  const unboundList = teachers
-    .filter(row => !row.line_user_id)
-    .map(row => {
-      const subs = teacherSubjects_(row, subjectsById);
-      return {
-        id: row.teacher_id,
-        name: row.name,
-        group: subs.map(s => s.subjectName).join('、') || String(row.group || ''),
-        subjects: subs,
-        openTasks: tasksForTeacher_(row, allOpenTasks, subjectsById)
-      };
-    });
 
   return {
     teacherId: '',
     teacherName: '',
     displayName: line.name || '',
     isBound: false,
-    requiresBindCode: bool_(config_(db).REQUIRE_BIND_CODE),
+    requiresBindCode: bool_(masterCfg.REQUIRE_BIND_CODE),
     subjects: [],
     teacherList: unboundList,
     openTasks: []
   };
 }
 
-function teacherForUpload_(db, cfg, userId, body) {
-  const roster = activeTeachers_(db);
+function teacherForUpload_(subDb, masterCfg, userId, body) {
+  const roster = activeTeachers_(subDb);
   const bound = roster.find(row => row.line_user_id === userId);
   const requestedId = String(body.teacherId || '').trim();
   const matching = roster.filter(row => row.teacher_id === requestedId);
   const teacher = bound || (matching.length === 1 ? matching[0] : null);
   if (!teacher || !teacher.teacher_id || !teacher.name ||
       (teacher.line_user_id && teacher.line_user_id !== userId)) {
-    throw new PublicError('目前無法使用此教師身分，請重新開啟收件頁或聯絡召集人。');
+    throw new PublicError('您不在此科別的在職教師名單中，或身分尚未綁定，請聯絡召集人。');
   }
   if (!bound) {
-    const cell = sheet_(db, '教師名單').getRange(teacher.rowNumber, 3);
-    if (bool_(cfg.REQUIRE_BIND_CODE)) {
+    const cell = sheet_(subDb, '教師名單').getRange(teacher.rowNumber, 3);
+    if (bool_(masterCfg.REQUIRE_BIND_CODE)) {
       const code = String(body.bindCode || '').trim().toUpperCase();
       if (!/^[A-F0-9]{16}$/.test(code) || cell.getNote() !== hash_(code)) {
-        throw new PublicError('首次綁定碼不符，請向召集人確認。');
+        throw new PublicError('首次綁定碼不符，請向該科召集人確認。');
       }
     }
     teacher.bindingCell = cell;
@@ -189,67 +217,56 @@ function upload_(line, body) {
   if (typeof body.uploadId !== 'string' || !/^[a-f0-9-]{36}$/i.test(body.uploadId)) {
     throw new PublicError('請重新選取檔案。');
   }
-  const requestKey = hash_(line.sub + ':' + body.uploadId);
+  const subjectId = String(body.subjectId || '').trim().toUpperCase();
+  if (!subjectId) {
+    throw new PublicError('請選擇送件科別或收件項目。');
+  }
+  const requestKey = hash_(line.sub + ':' + subjectId + ':' + body.uploadId);
   const fileData = fileData_(body);
 
   return withLock_(() => {
-    const db = db_();
-    const cfg = config_(db);
-    const subjectsById = subjectMap_(db);
-    const submissions = sheet_(db, '收件紀錄');
-    const colCount = SCHEMA['收件紀錄'].length;
+    const master = masterDb_();
+    const masterCfg = masterConfig_(master);
+    const subject = subjectMap_(master).get(subjectId);
+    if (!subject) throw new PublicError('找不到對應的啟用科別，請聯絡管理者。');
+
+    const subDb = subjectDb_(subject);
+    const subCfg = subjectConfig_(subDb, masterCfg);
+    const submissions = sheet_(subDb, '收件紀錄');
+    const colCount = SUBJECT_SCHEMA['收件紀錄'].length;
     const count = submissions.getLastRow() - 1;
 
-    // 冪等重試：若先前同一筆 uploadId 已寫入收據，直接回傳原收據不重複建檔。
+    // 冪等重試：若先前同一筆 uploadId 已寫入收據（第 7 欄 file_id 備註），直接回傳原收據不重複建檔。
     if (count > 0) {
-      const notes = submissions.getRange(2, 8, count, 1).getNotes();
+      const notes = submissions.getRange(2, 7, count, 1).getNotes();
       const previous = notes.findIndex(row => row[0] === requestKey);
       if (previous !== -1) {
         const record = submissions.getRange(previous + 2, 1, 1, colCount).getValues()[0];
-        if (record[7]) return receipt_(record, subjectsById);
+        if (record[6]) return receipt_(record, subject);
       }
     }
 
-    const teacher = teacherForUpload_(db, cfg, line.sub, body);
-    const mySubjects = teacherSubjects_(teacher, subjectsById);
-    if (!mySubjects.length) {
-      throw new PublicError('您尚未設定可繳交的科別，請聯絡召集人。');
-    }
-
+    const teacher = teacherForUpload_(subDb, masterCfg, line.sub, body);
     const other = body.taskId === OTHER_TASK_ID;
-    let subjectId = '';
     let task = null;
     let folderName = '';
 
     if (other) {
-      const requestedSubject = String(body.subjectId || '').trim().toUpperCase();
-      if (mySubjects.length === 1) {
-        subjectId = mySubjects[0].subjectId;
-      } else {
-        if (!requestedSubject || !mySubjects.some(s => s.subjectId === requestedSubject)) {
-          throw new PublicError('跨科教師上傳其他檔案時，請選擇您所屬的送件科別。');
-        }
-        subjectId = requestedSubject;
-      }
-      folderName = cfg.INBOX_FOLDER_NAME;
+      folderName = subCfg.INBOX_FOLDER_NAME;
       if (!folderName) throw new PublicError('尚未設定待整理資料夾名稱，請聯絡召集人。');
     } else {
-      task = openTasks_(db).find(row => row.task_id === String(body.taskId || '').trim());
+      task = openTasks_(subDb).find(row => row.task_id === String(body.taskId || '').trim());
       if (!task) throw new PublicError('此項目已關閉或不存在，請重新開啟收件頁。');
-      if (!isTeacherEligibleForTask_(teacher, task, subjectsById)) {
-        throw new PublicError('您不在此項目的應繳名單或所屬科別內，無法上傳。');
+      if (!isTeacherEligibleForTask_(teacher, task)) {
+        throw new PublicError('您不在此項目的應繳名單內，無法上傳。');
       }
-      subjectId = task.subject_id;
       folderName = task.target_folder_name;
-      if (!folderName || folderName === cfg.INBOX_FOLDER_NAME) {
+      if (!folderName || folderName === subCfg.INBOX_FOLDER_NAME) {
         throw new PublicError('此項目的歸檔位置尚未設定，請聯絡召集人。');
       }
     }
 
-    const subject = subjectsById.get(subjectId);
-    if (!subject) throw new PublicError('找不到對應的啟用科別設定，請聯絡召集人。');
-
-    const rootFolder = subjectRootFolder_(subject);
+    const rootFolder = subjectRootFolder_(subCfg, subject.subject_name);
     let folder;
     try {
       folder = child_(rootFolder, folderName, true);
@@ -260,8 +277,7 @@ function upload_(line, body) {
     const now = new Date();
     const prefix = (other ? [] : [fileStem_(task.task_name, 65)]).concat(fileStem_(teacher.name, 45), fileData.stem).join('_');
     const ext = '.' + fileData.ext;
-    const repeated = rows_(db, '收件紀錄').some(row =>
-      String(row.subject_id).toUpperCase() === subjectId &&
+    const repeated = rows_(subDb, '收件紀錄', SUBJECT_SCHEMA).some(row =>
       String(row.teacher_id) === teacher.teacher_id &&
       String(row.task_id) === body.taskId
     );
@@ -274,7 +290,7 @@ function upload_(line, body) {
 
     const destination = submissions.getLastRow() + 1;
     ensureRows_(submissions, destination);
-    const receiptCell = submissions.getRange(destination, 8);
+    const receiptCell = submissions.getRange(destination, 7);
     let storedFile;
     let committed = false;
 
@@ -283,7 +299,6 @@ function upload_(line, body) {
       storedFile = folder.createFile(Utilities.newBlob(fileData.bytes, fileData.mime, savedName));
       const record = [
         now,
-        subjectId,
         teacher.teacher_id,
         teacher.name,
         body.taskId,
@@ -300,10 +315,10 @@ function upload_(line, body) {
       SpreadsheetApp.flush();
       committed = true;
       if (teacher.bindingCell) teacher.bindingCell.clearNote();
-      return receipt_(record, subjectsById);
+      return receipt_(record, subject);
     } catch (error) {
       if (committed || (storedFile && receiptCell.getValue() === storedFile.getId())) {
-        return receipt_(submissions.getRange(destination, 1, 1, colCount).getValues()[0], subjectsById);
+        return receipt_(submissions.getRange(destination, 1, 1, colCount).getValues()[0], subject);
       }
       if (storedFile) {
         try { storedFile.setTrashed(true); } catch (_) {}
@@ -317,17 +332,15 @@ function upload_(line, body) {
   });
 }
 
-function receipt_(row, subjectsById) {
-  const sid = String(row[1] || '').toUpperCase();
-  const sub = subjectsById && subjectsById.get(sid);
+function receipt_(row, subject) {
   return {
-    subjectId: sid,
-    subjectName: sub ? sub.subject_name : sid,
-    savedFileName: String(row[6]),
-    fileUrl: String(row[8]),
-    folderName: String(row[10]),
-    driveFolderId: String(row[11] || ''),
-    sortStatus: String(row[9]),
+    subjectId: subject.subject_id,
+    subjectName: subject.subject_name,
+    savedFileName: String(row[5]),
+    fileUrl: String(row[7]),
+    folderName: String(row[9]),
+    driveFolderId: String(row[10] || ''),
+    sortStatus: String(row[8]),
     uploadedAt: Utilities.formatDate(new Date(row[0]), TZ, 'yyyy-MM-dd HH:mm:ss')
   };
 }

@@ -183,7 +183,7 @@
           throw new Error('目前無可綁定的教師名單，請聯絡召集人。');
         }
         el('teacher').replaceChildren(option('', '請選擇教師姓名'),
-          ...profile.teacherList.map(teacher => option(teacher.id, teacher.group ? teacher.name + '｜' + teacher.group : teacher.name)));
+          ...profile.teacherList.map(teacher => option(teacher.key || teacher.id, teacher.group ? teacher.name + '｜' + teacher.group : teacher.name)));
         el('close').hidden = !liff.isInClient();
         el('upload-form').hidden = false;
         renderIdentity();
@@ -196,17 +196,22 @@
       }
     }
 
+    function selectedUnboundTeacher() {
+      if (!profile || profile.isBound) return null;
+      return (profile.teacherList || []).find(item => (item.key || item.id) === el('teacher').value) || null;
+    }
+
     function currentSubjects() {
       if (!profile) return [];
       if (profile.isBound) return profile.subjects || [];
-      const selected = (profile.teacherList || []).find(item => item.id === el('teacher').value);
+      const selected = selectedUnboundTeacher();
       return selected ? (selected.subjects || []) : [];
     }
 
     function currentTasks() {
       if (!profile) return [];
       if (profile.isBound) return profile.openTasks || [];
-      const selected = (profile.teacherList || []).find(item => item.id === el('teacher').value);
+      const selected = selectedUnboundTeacher();
       return selected ? (selected.openTasks || []) : [];
     }
 
@@ -238,7 +243,7 @@
           const label = (multiSubject && task.taskId !== 'OTHER' && task.subjectName)
             ? '[' + task.subjectName + '] ' + task.taskName
             : task.taskName;
-          return option(task.taskId, label);
+          return option(task.taskKey || task.taskId, label);
         })
       );
       updateTaskMeta();
@@ -247,7 +252,7 @@
     function updateTaskMeta() {
       const subs = currentSubjects();
       const tasks = currentTasks();
-      const selected = tasks.find(task => task.taskId === el('task').value);
+      const selected = tasks.find(task => (task.taskKey || task.taskId) === el('task').value);
       const hints = [];
       if (selected && selected.subjectName && selected.taskId !== 'OTHER') {
         hints.push('歸檔科別：' + selected.subjectName);
@@ -257,7 +262,7 @@
       }
       el('deadline').textContent = hints.join('｜');
 
-      const needSubjectPick = el('task').value === 'OTHER' && subs.length > 1;
+      const needSubjectPick = Boolean(selected && selected.taskId === 'OTHER' && subs.length > 1);
       el('subject-fields').hidden = !needSubjectPick;
       el('subject').required = needSubjectPick;
       if (needSubjectPick) {
@@ -361,18 +366,26 @@
         return;
       }
       const subs = currentSubjects();
-      const taskId = el('task').value;
+      const tasks = currentTasks();
+      const selectedTask = tasks.find(task => (task.taskKey || task.taskId) === el('task').value);
+      if (!selectedTask) {
+        status('請選擇繳交項目。', true);
+        return;
+      }
+      const taskId = selectedTask.taskId;
       const subjectId = taskId === 'OTHER'
         ? (subs.length === 1 ? subs[0].subjectId : el('subject').value)
-        : '';
-      if (taskId === 'OTHER' && !subjectId) {
+        : selectedTask.subjectId;
+      if (!subjectId) {
         status('請選擇要歸檔的送件科別。', true);
         return;
       }
+      const matchedSub = subs.find(s => s.subjectId === subjectId);
+      const teacherId = (matchedSub && matchedSub.teacherId) || selectedTask.teacherId || profile.teacherId || '';
       busy = true;
       queue.forEach(entry => { entry.error = ''; });
       renderEntries();
-      const common = { action: 'upload', teacherId: profile.teacherId || el('teacher').value,
+      const common = { action: 'upload', teacherId,
         bindCode: el('bind-code').value.trim(), taskId, subjectId };
       for (const [index, entry] of queue.entries()) {
         status('正在上傳第 ' + (index + 1) + '／' + queue.length + ' 份檔案…');
@@ -382,9 +395,9 @@
             fileExtension: entry.ext, mimeType: entry.file.type, base64Data: await readBase64(entry.file)
           }));
           if (!profile.isBound) {
-            const teacher = profile.teacherList.find(item => item.id === common.teacherId);
+            const teacher = selectedUnboundTeacher();
             profile.isBound = true;
-            profile.teacherId = common.teacherId;
+            profile.teacherId = teacherId;
             profile.teacherName = teacher ? teacher.name : '';
             profile.subjects = teacher ? (teacher.subjects || []) : [];
             profile.openTasks = teacher ? (teacher.openTasks || []) : [];
