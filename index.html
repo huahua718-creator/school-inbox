@@ -73,6 +73,7 @@
       <section class="card form-grid" aria-label="繳交資訊">
         <div>
           <p id="identity" hidden></p>
+          <p id="identity-subjects" class="hint" hidden></p>
           <div id="teacher-fields">
             <label for="teacher">教師姓名</label>
             <select id="teacher"></select>
@@ -87,6 +88,11 @@
           <label for="task">繳交項目</label>
           <select id="task" required aria-describedby="deadline"></select>
           <p id="deadline" class="hint"></p>
+        </div>
+        <div id="subject-fields" hidden>
+          <label for="subject">送件科別</label>
+          <select id="subject"></select>
+          <p class="hint">上傳「其他／臨時檔案」時，請選擇要歸檔的科別。</p>
         </div>
       </section>
       <section class="card" aria-label="上傳檔案">
@@ -178,11 +184,10 @@
         }
         el('teacher').replaceChildren(option('', '請選擇教師姓名'),
           ...profile.teacherList.map(teacher => option(teacher.id, teacher.group ? teacher.name + '｜' + teacher.group : teacher.name)));
-        el('task').replaceChildren(option('', '請選擇繳交項目'),
-          ...profile.openTasks.map(task => option(task.taskId, task.taskName)));
         el('close').hidden = !liff.isInClient();
         el('upload-form').hidden = false;
         renderIdentity();
+        renderTaskOptions();
         renderEntries();
         status('');
       } catch (error) {
@@ -191,14 +196,80 @@
       }
     }
 
+    function currentSubjects() {
+      if (!profile) return [];
+      if (profile.isBound) return profile.subjects || [];
+      const selected = (profile.teacherList || []).find(item => item.id === el('teacher').value);
+      return selected ? (selected.subjects || []) : [];
+    }
+
+    function currentTasks() {
+      if (!profile) return [];
+      if (profile.isBound) return profile.openTasks || [];
+      const selected = (profile.teacherList || []).find(item => item.id === el('teacher').value);
+      return selected ? (selected.openTasks || []) : [];
+    }
+
     function renderIdentity() {
       const bound = profile.isBound;
+      const subs = currentSubjects();
       el('identity').textContent = bound ? '教師姓名　' + profile.teacherName : '';
       el('identity').hidden = !bound;
+      el('identity-subjects').textContent = bound
+        ? (subs.length ? '可繳交科別：' + subs.map(s => s.subjectName).join('、') : '尚未設定可繳交科別，請聯絡召集人。')
+        : '';
+      el('identity-subjects').hidden = !bound;
       el('teacher-fields').hidden = bound;
       el('teacher').required = !bound;
       el('binding-fields').hidden = bound || !profile.requiresBindCode;
       el('bind-code').required = !bound && profile.requiresBindCode;
+    }
+
+    function renderTaskOptions() {
+      const subs = currentSubjects();
+      const tasks = currentTasks();
+      const multiSubject = subs.length > 1;
+      const placeholder = !profile.isBound && !el('teacher').value
+        ? '請先選擇教師姓名'
+        : (tasks.length ? '請選擇繳交項目' : '目前無可繳交項目');
+      el('task').replaceChildren(
+        option('', placeholder),
+        ...tasks.map(task => {
+          const label = (multiSubject && task.taskId !== 'OTHER' && task.subjectName)
+            ? '[' + task.subjectName + '] ' + task.taskName
+            : task.taskName;
+          return option(task.taskId, label);
+        })
+      );
+      updateTaskMeta();
+    }
+
+    function updateTaskMeta() {
+      const subs = currentSubjects();
+      const tasks = currentTasks();
+      const selected = tasks.find(task => task.taskId === el('task').value);
+      const hints = [];
+      if (selected && selected.subjectName && selected.taskId !== 'OTHER') {
+        hints.push('歸檔科別：' + selected.subjectName);
+      }
+      if (selected && selected.deadline) {
+        hints.push('截止日期：' + selected.deadline);
+      }
+      el('deadline').textContent = hints.join('｜');
+
+      const needSubjectPick = el('task').value === 'OTHER' && subs.length > 1;
+      el('subject-fields').hidden = !needSubjectPick;
+      el('subject').required = needSubjectPick;
+      if (needSubjectPick) {
+        const prev = el('subject').value;
+        el('subject').replaceChildren(
+          option('', '請選擇送件科別'),
+          ...subs.map(s => option(s.subjectId, s.subjectName))
+        );
+        if (subs.some(s => s.subjectId === prev)) el('subject').value = prev;
+      } else {
+        el('subject').replaceChildren();
+      }
     }
 
     function addFiles(event) {
@@ -263,6 +334,7 @@
       el('teacher').disabled = busy || partial;
       el('bind-code').disabled = busy || partial;
       el('task').disabled = busy || partial;
+      el('subject').disabled = busy || partial;
       el('file-input').disabled = busy || partial;
       el('file-picker').hidden = partial;
       el('send').disabled = busy || !entries.some(entry => !entry.receipt);
@@ -288,11 +360,20 @@
         status('每份檔案都需要填寫儲存檔名。', true);
         return;
       }
+      const subs = currentSubjects();
+      const taskId = el('task').value;
+      const subjectId = taskId === 'OTHER'
+        ? (subs.length === 1 ? subs[0].subjectId : el('subject').value)
+        : '';
+      if (taskId === 'OTHER' && !subjectId) {
+        status('請選擇要歸檔的送件科別。', true);
+        return;
+      }
       busy = true;
       queue.forEach(entry => { entry.error = ''; });
       renderEntries();
       const common = { action: 'upload', teacherId: profile.teacherId || el('teacher').value,
-        bindCode: el('bind-code').value.trim(), taskId: el('task').value };
+        bindCode: el('bind-code').value.trim(), taskId, subjectId };
       for (const [index, entry] of queue.entries()) {
         status('正在上傳第 ' + (index + 1) + '／' + queue.length + ' 份檔案…');
         try {
@@ -305,6 +386,8 @@
             profile.isBound = true;
             profile.teacherId = common.teacherId;
             profile.teacherName = teacher ? teacher.name : '';
+            profile.subjects = teacher ? (teacher.subjects || []) : [];
+            profile.openTasks = teacher ? (teacher.openTasks || []) : [];
             el('bind-code').value = '';
             renderIdentity();
           }
@@ -327,8 +410,12 @@
         const card = make('div', 'entry');
         card.append(make('p', 'receipt-name', receipt.savedFileName));
         const details = make('dl');
-        for (const [label, value] of [['歸檔位置', receipt.folderName], ['上傳時間', receipt.uploadedAt],
-          ['狀態', receipt.sortStatus === 'PENDING_AI' ? '待 AI 整理' : '已歸檔']]) {
+        for (const [label, value] of [
+          ['歸檔科別', receipt.subjectName || receipt.subjectId || ''],
+          ['歸檔位置', receipt.folderName],
+          ['上傳時間', receipt.uploadedAt],
+          ['狀態', receipt.sortStatus === 'PENDING_AI' ? '待 AI 整理' : '已歸檔']
+        ]) {
           details.append(make('dt', '', label), make('dd', '', value));
         }
         card.append(details);
@@ -352,10 +439,8 @@
       el('reload').addEventListener('click', () => location.reload());
       el('file-input').addEventListener('change', addFiles);
       el('upload-form').addEventListener('submit', upload);
-      el('task').addEventListener('change', () => {
-        const selected = profile.openTasks.find(task => task.taskId === el('task').value);
-        el('deadline').textContent = selected && selected.deadline ? '截止日期 ' + selected.deadline : '';
-      });
+      el('teacher').addEventListener('change', renderTaskOptions);
+      el('task').addEventListener('change', updateTaskMeta);
       el('again').addEventListener('click', continueUpload);
       el('finish-partial').addEventListener('click', showReceipts);
       el('close').addEventListener('click', () => liff.closeWindow());

@@ -1,19 +1,24 @@
-// 欄位順序與規格書一致。初次綁定碼與上傳識別碼使用儲存格備註。
+// 欄位順序與「教師收件 LIFF 多科分流規格」一致。初次綁定碼、上傳識別碼與分科公告已讀狀態使用儲存格備註。
 const TZ = 'Asia/Taipei';
 const SCHEMA = {
+  '科別與召集人': ['subject_id', 'subject_name', 'coordinator_name', 'drive_folder_id', 'report_line_user_id', 'report_email', 'report_channel', 'active'],
   '教師名單': ['teacher_id', 'name', 'line_user_id', 'group', 'active'],
-  '收件項目': ['task_id', 'task_name', 'target_folder_name', 'deadline', 'status', 'required_teachers'],
-  '收件紀錄': ['timestamp', 'teacher_name', 'task_id', 'original_filename', 'saved_filename', 'file_id', 'file_url', 'sort_status', 'folder_name'],
-  '缺交統計': ['check_date', 'task_id', 'task_name', 'deadline', 'submitted_count', 'missing_count', 'missing_names'],
-  '學校公告': ['date', 'source', 'content', 'is_reported'],
+  '收件項目': ['subject_id', 'task_id', 'task_name', 'target_folder_name', 'deadline', 'status', 'required_teachers'],
+  '收件紀錄': ['timestamp', 'subject_id', 'teacher_id', 'teacher_name', 'task_id', 'original_filename', 'saved_filename', 'file_id', 'file_url', 'sort_status', 'folder_name', 'drive_folder_id'],
+  '缺交統計': ['check_date', 'subject_id', 'task_id', 'task_name', 'deadline', 'submitted_count', 'missing_count', 'missing_names'],
+  '學校公告': ['date', 'subject_id', 'source', 'content', 'is_reported'],
   '系統設定': ['Key', 'Value']
 };
+const DEFAULT_SUBJECTS = [
+  ['CHI', '國文科', '', '', '', '', 'LINE', true],
+  ['ENG', '英文科', '', '', '', '', 'LINE', true],
+  ['MATH', '數學科', '', '', '', '', 'LINE', true],
+  ['SOC', '社會科', '', '', '', '', 'LINE', true],
+  ['SCI', '自然科', '', '', '', '', 'LINE', true],
+  ['ART', '藝能科', '', '', '', '', 'LINE', true]
+];
 const DEFAULT_CONFIG = {
-  ROOT_FOLDER_ID: '',
   INBOX_FOLDER_NAME: '_待整理_Inbox',
-  ADMIN_LINE_USER_ID: '',
-  ADMIN_EMAIL: '',
-  REPORT_CHANNEL: 'LINE',
   REQUIRE_BIND_CODE: 'TRUE',
   AI_INCLUDE_FILE_CONTENT: 'FALSE'
 };
@@ -59,12 +64,67 @@ function config_(db) {
   return cfg;
 }
 
+function parseCodes_(value) {
+  return Array.from(new Set(
+    String(value || '').split(/[,，、;；/\s]+/).map(s => s.trim().toUpperCase()).filter(Boolean)
+  ));
+}
+
+function parseTeacherIds_(value) {
+  return Array.from(new Set(
+    String(value || '').split(/[,，、;；\s]+/).map(s => s.trim()).filter(Boolean)
+  ));
+}
+
+function activeSubjects_(db) {
+  return rows_(db, '科別與召集人')
+    .filter(row => row.subject_id && row.subject_name && bool_(row.active))
+    .map(row => Object.assign({}, row, {
+      subject_id: String(row.subject_id).trim().toUpperCase(),
+      subject_name: String(row.subject_name).trim(),
+      coordinator_name: String(row.coordinator_name || '').trim(),
+      drive_folder_id: String(row.drive_folder_id || '').trim(),
+      report_line_user_id: String(row.report_line_user_id || '').trim(),
+      report_email: String(row.report_email || '').trim(),
+      report_channel: String(row.report_channel || 'LINE').trim().toUpperCase()
+    }));
+}
+
+function subjectMap_(db) {
+  return new Map(activeSubjects_(db).map(s => [s.subject_id, s]));
+}
+
 function activeTeachers_(db) {
-  return rows_(db, '教師名單').filter(row => row.teacher_id && row.name && bool_(row.active));
+  return rows_(db, '教師名單')
+    .filter(row => row.teacher_id && row.name && bool_(row.active))
+    .map(row => Object.assign({}, row, {
+      teacher_id: String(row.teacher_id).trim(),
+      name: String(row.name).trim(),
+      line_user_id: String(row.line_user_id || '').trim(),
+      subject_ids: parseCodes_(row.group)
+    }));
 }
 
 function openTasks_(db) {
-  return rows_(db, '收件項目').filter(row => row.task_id && row.task_name && row.status === 'OPEN');
+  return rows_(db, '收件項目')
+    .filter(row => row.subject_id && row.task_id && row.task_name && String(row.status).trim().toUpperCase() === 'OPEN')
+    .map(row => Object.assign({}, row, {
+      subject_id: String(row.subject_id).trim().toUpperCase(),
+      task_id: String(row.task_id).trim(),
+      task_name: String(row.task_name).trim(),
+      target_folder_name: String(row.target_folder_name || '').trim(),
+      required_teachers: String(row.required_teachers || '').trim()
+    }));
+}
+
+function isTeacherEligibleForTask_(teacher, task, subjectsById) {
+  if (!teacher || !task) return false;
+  const sid = String(task.subject_id).trim().toUpperCase();
+  if (!subjectsById.has(sid)) return false;
+  if (!teacher.subject_ids.includes(sid)) return false;
+  const req = String(task.required_teachers || '').trim();
+  if (!req || req.toUpperCase() === 'ALL') return true;
+  return parseTeacherIds_(req).includes(teacher.teacher_id);
 }
 
 function bool_(value) {
@@ -75,15 +135,21 @@ function date_(value) {
   return value instanceof Date ? Utilities.formatDate(value, TZ, 'yyyy-MM-dd') : String(value || '').trim();
 }
 
-function root_(cfg) {
-  if (!cfg.ROOT_FOLDER_ID || !cfg.INBOX_FOLDER_NAME) throw new Error('請設定收件根目錄與 Inbox 名稱。');
-  return DriveApp.getFolderById(cfg.ROOT_FOLDER_ID);
+function subjectRootFolder_(subject) {
+  if (!subject || !subject.drive_folder_id) {
+    throw new PublicError('此科別尚未設定收件資料夾，請聯絡召集人。');
+  }
+  try {
+    return DriveApp.getFolderById(subject.drive_folder_id);
+  } catch (e) {
+    throw new PublicError('無法存取本科收件資料夾（請確認已授權編輯權限），請聯絡召集人。');
+  }
 }
 
 function child_(root, name, create) {
   const matches = root.getFoldersByName(name);
   const folder = matches.hasNext() ? matches.next() : null;
-  if (matches.hasNext()) throw new Error('Drive 根目錄內有重複的子資料夾名稱。');
+  if (matches.hasNext()) throw new Error('Drive 資料夾內有重複的子資料夾名稱：' + name);
   return folder || (create ? root.createFolder(name) : null);
 }
 

@@ -3,8 +3,10 @@ function setupSheets() {
   withLock_(() => {
     const db = db_();
     const tabs = db.getSheets();
-    if (tabs.length === 1 && tabs[0].getLastRow() === 0 && !db.getSheetByName('教師名單') &&
-        !Object.prototype.hasOwnProperty.call(SCHEMA, tabs[0].getName())) tabs[0].setName('教師名單');
+    if (tabs.length === 1 && tabs[0].getLastRow() === 0 && !db.getSheetByName('科別與召集人') &&
+        !Object.prototype.hasOwnProperty.call(SCHEMA, tabs[0].getName())) {
+      tabs[0].setName('科別與召集人');
+    }
     db.setSpreadsheetTimeZone(TZ);
     Object.keys(SCHEMA).forEach(name => {
       const sheet = db.getSheetByName(name) || db.insertSheet(name);
@@ -17,14 +19,22 @@ function setupSheets() {
         throw new Error(name + ' 的標題與規格不符，請先確認既有資料。');
       }
     });
+
+    // 若「科別與召集人」尚無資料列，填入預設六科範本
+    const subjectSheet = sheet_(db, '科別與召集人');
+    if (subjectSheet.getLastRow() === 1) {
+      subjectSheet.getRange(2, 1, DEFAULT_SUBJECTS.length, SCHEMA['科別與召集人'].length).setValues(DEFAULT_SUBJECTS);
+    }
+
     const config = sheet_(db, '系統設定');
     const existing = new Set(rows_(db, '系統設定').map(row => row.Key));
     const defaults = Object.entries(DEFAULT_CONFIG).filter(([key]) => !existing.has(key));
     if (defaults.length) config.getRange(config.getLastRow() + 1, 1, defaults.length, 2).setValues(defaults);
+
     sheet_(db, '收件紀錄').getRange('A2:A').setNumberFormat('yyyy-mm-dd hh:mm:ss');
-    sheet_(db, '收件項目').getRange('D2:D').setNumberFormat('yyyy-mm-dd');
+    sheet_(db, '收件項目').getRange('E2:E').setNumberFormat('yyyy-mm-dd');
     sheet_(db, '缺交統計').getRange('A2:A').setNumberFormat('yyyy-mm-dd');
-    sheet_(db, '缺交統計').getRange('D2:D').setNumberFormat('yyyy-mm-dd');
+    sheet_(db, '缺交統計').getRange('E2:E').setNumberFormat('yyyy-mm-dd');
     sheet_(db, '學校公告').getRange('A2:A').setNumberFormat('yyyy-mm-dd');
   });
 }
@@ -40,7 +50,7 @@ function generateTeacherBindingCodes() {
       if (cell.getNote()) return;
       const code = Utilities.getUuid().replace(/-/g, '').slice(0, 16).toUpperCase();
       cell.setNote(hash_(code));
-      console.log('%s（%s） %s', row.name, row.teacher_id, code);
+      console.log('%s（%s｜%s） %s', row.name, row.teacher_id, row.group || '未設科別', code);
       created++;
     });
     console.log('生成 %s 組首次綁定碼。', created);
