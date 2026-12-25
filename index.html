@@ -56,6 +56,23 @@
     .receipt dl{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;margin:8px 0 0;font-size:.9rem}
     .receipt dt{color:var(--muted)}
     .receipt dd{margin:0;overflow-wrap:anywhere}
+    .pdf-merge-box{border:1px solid #9dc3b0;border-radius:14px;background:#f4faf6;padding:14px;margin-top:12px}
+    .pdf-toggle{display:flex;align-items:center;gap:10px;margin:0;font-weight:700;color:var(--ink);cursor:pointer}
+    .pdf-toggle input[type=checkbox]{width:20px;height:20px;accent-color:var(--green);flex:0 0 auto;cursor:pointer}
+    .pdf-merge-controls{margin-top:12px;padding-top:12px;border-top:1px solid #d7e4dc}
+    .photo-list{display:grid;gap:8px;margin-top:10px}
+    .photo-item{display:flex;gap:10px;align-items:center;background:#fff;border:1px solid #d7e4dc;border-radius:11px;padding:8px 10px;min-width:0}
+    .photo-thumb-wrap{flex:0 0 auto;width:56px;height:56px;border-radius:8px;overflow:hidden;border:1px solid var(--border);background:#eef5f0;display:grid;place-items:center}
+    .photo-thumb{width:100%;height:100%;object-fit:cover;display:block;transition:transform .15s ease}
+    .photo-meta{flex:1 1 auto;min-width:0}
+    .photo-page{display:inline-block;font-size:.75rem;font-weight:700;background:#d9f3e4;color:#164b36;border-radius:999px;padding:1px 8px;margin-bottom:3px}
+    .photo-name{margin:0;font-size:.875rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .photo-size{margin:2px 0 0;font-size:.75rem;color:var(--muted)}
+    .photo-actions{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+    .mini-btn{min-height:32px;padding:3px 8px;border-radius:8px;border:1px solid var(--border);background:#f5faf6;color:var(--green);font-size:.8rem;font-weight:700}
+    .mini-btn:hover:not(:disabled){background:#e5f1e9}
+    .mini-btn.danger{border-color:#e9cbc9;background:#fff7f6;color:var(--red)}
+    .mini-btn:disabled{opacity:.45;cursor:not-allowed}
   </style>
 </head>
 <body>
@@ -98,10 +115,26 @@
       <section class="card" aria-label="上傳檔案">
         <label class="pick" id="file-picker">
           <strong>選擇檔案</strong>
-          <span class="hint">可選多檔，單檔最多 15 MB</span>
+          <span class="hint">可選多檔或拍多張照片（照片可自動合併為單一 PDF）</span>
           <input id="file-input" type="file" multiple accept=".doc,.docx,.xls,.xlsx,.pdf,image/*" aria-label="選擇檔案">
         </label>
-        <p class="hint">支援 Word、Excel、PDF 和常見圖片格式。</p>
+        <p class="hint">支援 Word、Excel、PDF 和常見圖片格式；單檔上傳上限 15 MB。</p>
+        <div id="pdf-merge-box" class="pdf-merge-box" hidden>
+          <label class="pdf-toggle" for="merge-photos-pdf">
+            <input id="merge-photos-pdf" type="checkbox" checked>
+            <span id="merge-photos-label">將照片合併為單一 PDF 上傳</span>
+          </label>
+          <div id="merge-pdf-controls" class="pdf-merge-controls">
+            <label class="hint" for="merged-pdf-name" style="margin-top:0">合併後的 PDF 檔名</label>
+            <div class="rename">
+              <input id="merged-pdf-name" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="例如：學習單_照片彙整">
+              <span class="extension">.pdf</span>
+            </div>
+            <p class="hint">照片將依下方頁碼順序自動壓縮並排版為 A4 PDF，直接歸檔至所選繳交項目資料夾。</p>
+            <div id="photo-list" class="photo-list"></div>
+            <p id="merged-pdf-error" class="hint file-error" hidden></p>
+          </div>
+        </div>
         <div id="entries"></div>
         <button id="send" class="primary" type="submit">送出檔案</button>
         <button id="finish-partial" class="secondary mt-2" type="button" hidden>查看已上傳收據</button>
@@ -124,11 +157,19 @@
     const GAS_URL = 'https://script.google.com/macros/s/AKfycbxdmoKRqY7OJy0EXFT0QOaSJMpDVqiCvPN9LG77A1qxSzLqC4q7usMWypWflE36Z3rRlA/exec';
 
     const MAX_BYTES = 15 * 1024 * 1024;
+    const MAX_RAW_IMAGE_BYTES = 30 * 1024 * 1024;
+    const IMAGE_EXTS = new Set('jpg jpeg png gif webp heic heif avif bmp tif tiff jfif'.split(' '));
     const ALLOWED = new Set('doc docx xls xlsx pdf jpg jpeg png gif webp heic heif avif bmp tif tiff ico jfif dng'.split(' '));
     const el = id => document.getElementById(id);
     let profile;
     let entries = [];
     let busy = false;
+    let mergePhotosToPdf = true;
+    let mergedPdfName = '';
+    let mergedPdfNameTouched = false;
+    let mergedPdfUploadId = '';
+    let mergedPdfReceipt = null;
+    let mergedPdfError = '';
 
     function status(message, error = false) {
       el('status').hidden = !message;
@@ -275,22 +316,94 @@
       } else {
         el('subject').replaceChildren();
       }
+      if (!mergedPdfNameTouched && !mergedPdfReceipt) {
+        mergedPdfName = defaultMergedPdfName();
+        const nameInput = el('merged-pdf-name');
+        if (nameInput) nameInput.value = mergedPdfName;
+      }
+    }
+
+    function sanitizeStem(raw) {
+      return String(raw || '')
+        .replace(/[\u0000-\u001f\u007f<>:"/\\|?*]/g, '_')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 90);
+    }
+
+    function todayStamp() {
+      const now = new Date();
+      const y = now.getFullYear();
+      const m = String(now.getMonth() + 1).padStart(2, '0');
+      const d = String(now.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+
+    function defaultMergedPdfName() {
+      const tasks = currentTasks();
+      const selected = tasks.find(task => (task.taskKey || task.taskId) === el('task').value);
+      const prefix = selected && selected.taskId !== 'OTHER' && selected.taskName
+        ? sanitizeStem(selected.taskName)
+        : todayStamp();
+      return sanitizeStem(prefix + '_照片彙整') || (todayStamp() + '_照片彙整');
+    }
+
+    function formatBytes(bytes) {
+      if (bytes < 1024) return bytes + ' B';
+      if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(0) + ' KB';
+      return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+    }
+
+    function revokeEntryPreview(entry) {
+      if (entry && entry.previewUrl) {
+        try { URL.revokeObjectURL(entry.previewUrl); } catch (_) {}
+        entry.previewUrl = '';
+      }
+    }
+
+    function invalidateMergedPdf() {
+      if (!mergedPdfReceipt) {
+        mergedPdfUploadId = '';
+        mergedPdfError = '';
+      }
     }
 
     function addFiles(event) {
       const rejected = [];
+      let addedImage = false;
       for (const file of event.target.files) {
         const dot = file.name.lastIndexOf('.');
         const ext = dot > 0 ? file.name.slice(dot + 1).toLowerCase() : '';
-        if (!ALLOWED.has(ext) || file.size > MAX_BYTES || !file.size) {
+        const isImage = IMAGE_EXTS.has(ext) || (file.type && file.type.startsWith('image/'));
+        const maxSize = isImage ? MAX_RAW_IMAGE_BYTES : MAX_BYTES;
+        if (!ALLOWED.has(ext) || file.size > maxSize || !file.size) {
           rejected.push(file.name);
           continue;
         }
-        entries.push({ file, ext, name: file.name.slice(0, dot), id: crypto.randomUUID(), error: '', receipt: null });
+        const entry = {
+          file,
+          ext,
+          isImage,
+          rotation: 0,
+          previewUrl: isImage ? URL.createObjectURL(file) : '',
+          name: file.name.slice(0, dot),
+          id: crypto.randomUUID(),
+          error: '',
+          receipt: null,
+          mergedGroup: false
+        };
+        entries.push(entry);
+        if (isImage) addedImage = true;
       }
       event.target.value = '';
+      if (addedImage) {
+        invalidateMergedPdf();
+        if (!mergedPdfNameTouched && !mergedPdfName) {
+          mergedPdfName = defaultMergedPdfName();
+        }
+      }
       renderEntries();
-      status(rejected.length ? '無法加入（格式不支援、空檔或超過 15 MB） ' + rejected.join('、') : '', rejected.length > 0);
+      status(rejected.length ? '無法加入（格式不支援、空檔或超過大小上限） ' + rejected.join('、') : '', rejected.length > 0);
     }
 
     function make(tag, className, content) {
@@ -300,8 +413,136 @@
       return node;
     }
 
+    function movePhotoEntry(photoEntry, delta) {
+      const photoIndices = [];
+      entries.forEach((item, idx) => {
+        if (item.isImage && !item.receipt) photoIndices.push(idx);
+      });
+      const pos = photoIndices.indexOf(entries.indexOf(photoEntry));
+      const targetPos = pos + delta;
+      if (pos < 0 || targetPos < 0 || targetPos >= photoIndices.length) return;
+      const i = photoIndices[pos];
+      const j = photoIndices[targetPos];
+      const tmp = entries[i];
+      entries[i] = entries[j];
+      entries[j] = tmp;
+      invalidateMergedPdf();
+      renderEntries();
+    }
+
+    function rotatePhotoEntry(photoEntry) {
+      photoEntry.rotation = (photoEntry.rotation + 90) % 360;
+      invalidateMergedPdf();
+      renderEntries();
+    }
+
+    function removeEntry(entry) {
+      revokeEntryPreview(entry);
+      entries = entries.filter(item => item !== entry);
+      if (entry.isImage) invalidateMergedPdf();
+      if (!entries.some(item => item.isImage && !item.receipt)) {
+        mergedPdfError = '';
+      }
+      if (entries.length && entries.every(item => item.receipt)) showReceipts();
+      else renderEntries();
+    }
+
     function renderEntries() {
-      el('entries').replaceChildren(...entries.map((entry, index) => {
+      const pendingPhotos = entries.filter(e => e.isImage && !e.receipt);
+      const uploadedPhotos = entries.filter(e => e.isImage && e.receipt);
+      const hasMergedDone = Boolean(mergedPdfReceipt);
+      const canShowMergeBox = pendingPhotos.length > 0 && !hasMergedDone;
+      const mergeActive = canShowMergeBox && mergePhotosToPdf;
+
+      const mergeBox = el('pdf-merge-box');
+      mergeBox.hidden = !canShowMergeBox;
+      el('merge-photos-pdf').checked = mergePhotosToPdf;
+      el('merge-photos-pdf').disabled = busy;
+      el('merge-photos-label').textContent = '將照片合併為單一 PDF 上傳（共 ' + pendingPhotos.length + ' 張）';
+      el('merge-pdf-controls').hidden = !mergeActive;
+
+      if (mergeActive) {
+        if (!mergedPdfNameTouched && !mergedPdfName) {
+          mergedPdfName = defaultMergedPdfName();
+        }
+        el('merged-pdf-name').value = mergedPdfName;
+        el('merged-pdf-name').disabled = busy;
+        el('merged-pdf-error').textContent = mergedPdfError;
+        el('merged-pdf-error').hidden = !mergedPdfError;
+
+        el('photo-list').replaceChildren(...pendingPhotos.map((entry, idx) => {
+          const item = make('div', 'photo-item');
+          const thumbWrap = make('div', 'photo-thumb-wrap');
+          const img = make('img', 'photo-thumb');
+          img.src = entry.previewUrl;
+          img.alt = entry.file.name;
+          img.style.transform = entry.rotation ? 'rotate(' + entry.rotation + 'deg)' : '';
+          thumbWrap.append(img);
+
+          const meta = make('div', 'photo-meta');
+          meta.append(
+            make('span', 'photo-page', '第 ' + (idx + 1) + ' 頁'),
+            make('p', 'photo-name', entry.file.name),
+            make('p', 'photo-size', formatBytes(entry.file.size) + (entry.rotation ? '・旋轉 ' + entry.rotation + '°' : ''))
+          );
+
+          const actions = make('div', 'photo-actions');
+          const upBtn = make('button', 'mini-btn', '↑');
+          upBtn.type = 'button';
+          upBtn.title = '往前移動';
+          upBtn.setAttribute('aria-label', '往前移動 ' + entry.file.name);
+          upBtn.disabled = busy || idx === 0;
+          upBtn.addEventListener('click', () => movePhotoEntry(entry, -1));
+
+          const downBtn = make('button', 'mini-btn', '↓');
+          downBtn.type = 'button';
+          downBtn.title = '往後移動';
+          downBtn.setAttribute('aria-label', '往後移動 ' + entry.file.name);
+          downBtn.disabled = busy || idx === pendingPhotos.length - 1;
+          downBtn.addEventListener('click', () => movePhotoEntry(entry, 1));
+
+          const rotBtn = make('button', 'mini-btn', '↻ 90°');
+          rotBtn.type = 'button';
+          rotBtn.title = '旋轉 90 度';
+          rotBtn.setAttribute('aria-label', '旋轉 ' + entry.file.name);
+          rotBtn.disabled = busy;
+          rotBtn.addEventListener('click', () => rotatePhotoEntry(entry));
+
+          const delBtn = make('button', 'mini-btn danger', '移除');
+          delBtn.type = 'button';
+          delBtn.setAttribute('aria-label', '移除 ' + entry.file.name);
+          delBtn.disabled = busy;
+          delBtn.addEventListener('click', () => removeEntry(entry));
+
+          actions.append(upBtn, downBtn, rotBtn, delBtn);
+          meta.append(actions);
+          item.append(thumbWrap, meta);
+          return item;
+        }));
+      } else {
+        el('photo-list').replaceChildren();
+        el('merged-pdf-error').hidden = true;
+      }
+
+      const listEntries = mergeActive
+        ? entries.filter(e => !e.isImage || e.receipt)
+        : entries;
+
+      // 已合併完成的群組在清單中僅顯示一列狀態摘要
+      const renderedMergedIds = new Set();
+      const cards = [];
+      listEntries.forEach((entry, index) => {
+        if (entry.mergedGroup && entry.receipt) {
+          if (renderedMergedIds.has(entry.receipt)) return;
+          renderedMergedIds.add(entry.receipt);
+          const card = make('div', 'entry');
+          card.append(
+            make('p', 'receipt-name', entry.receipt.savedFileName),
+            make('p', 'hint', '已上傳（由 ' + (entry.receipt.mergedPageCount || uploadedPhotos.length) + ' 張照片合併）')
+          );
+          cards.push(card);
+          return;
+        }
         const card = make('div', 'entry');
         const head = make('div', 'entry-title');
         head.append(make('p', '', entry.file.name));
@@ -310,11 +551,7 @@
           remove.type = 'button';
           remove.disabled = busy;
           remove.setAttribute('aria-label', '移除 ' + entry.file.name);
-          remove.addEventListener('click', () => {
-            entries = entries.filter(item => item !== entry);
-            if (entries.length && entries.every(item => item.receipt)) showReceipts();
-            else renderEntries();
-          });
+          remove.addEventListener('click', () => removeEntry(entry));
           head.append(remove);
         }
         card.append(head);
@@ -333,9 +570,13 @@
         card.append(label, rename);
         if (entry.receipt) card.append(make('p', 'hint', '已上傳'));
         if (entry.error) card.append(make('p', 'hint file-error', entry.error));
-        return card;
-      }));
+        cards.push(card);
+      });
+      el('entries').replaceChildren(...cards);
+
       const partial = entries.some(entry => entry.receipt);
+      const pendingDocs = entries.filter(e => !e.isImage && !e.receipt);
+      const hasErrors = Boolean(mergedPdfError) || entries.some(entry => entry.error);
       el('teacher').disabled = busy || partial;
       el('bind-code').disabled = busy || partial;
       el('task').disabled = busy || partial;
@@ -343,7 +584,15 @@
       el('file-input').disabled = busy || partial;
       el('file-picker').hidden = partial;
       el('send').disabled = busy || !entries.some(entry => !entry.receipt);
-      el('send').textContent = entries.some(entry => entry.error) ? '重試未完成的檔案' : '送出檔案';
+      if (hasErrors) {
+        el('send').textContent = '重試未完成的檔案';
+      } else if (mergeActive && pendingDocs.length === 0) {
+        el('send').textContent = '打包為 PDF 並送出';
+      } else if (mergeActive && pendingDocs.length > 0) {
+        el('send').textContent = '打包照片並送出檔案';
+      } else {
+        el('send').textContent = '送出檔案';
+      }
       el('finish-partial').hidden = busy || !partial || entries.every(entry => entry.receipt);
     }
 
@@ -356,15 +605,224 @@
       });
     }
 
+    function uint8ToBase64(bytes) {
+      let binary = '';
+      const chunkSize = 8192;
+      for (let i = 0; i < bytes.length; i += chunkSize) {
+        const chunk = bytes.subarray(i, i + chunkSize);
+        binary += String.fromCharCode.apply(null, chunk);
+      }
+      return btoa(binary);
+    }
+
+    function loadImageElement(file) {
+      return new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+          URL.revokeObjectURL(url);
+          resolve(img);
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(url);
+          reject(new Error('無法解碼圖片'));
+        };
+        img.src = url;
+      });
+    }
+
+    async function imageFileToJpegPage(file, rotationDeg, maxDim, quality) {
+      let source = null;
+      let width = 0;
+      let height = 0;
+      let closeSource = false;
+      try {
+        if (typeof createImageBitmap === 'function') {
+          try {
+            source = await createImageBitmap(file, { imageOrientation: 'from-image' });
+          } catch (_) {
+            source = await createImageBitmap(file);
+          }
+          width = source.width;
+          height = source.height;
+          closeSource = typeof source.close === 'function';
+        } else {
+          source = await loadImageElement(file);
+          width = source.naturalWidth || source.width;
+          height = source.naturalHeight || source.height;
+        }
+        if (!width || !height) throw new Error('圖片尺寸無效');
+
+        const swap = (rotationDeg % 180) !== 0;
+        const rotatedW = swap ? height : width;
+        const rotatedH = swap ? width : height;
+        const scale = Math.min(1, maxDim / Math.max(rotatedW, rotatedH));
+        const outW = Math.max(1, Math.round(rotatedW * scale));
+        const outH = Math.max(1, Math.round(rotatedH * scale));
+
+        const canvas = document.createElement('canvas');
+        canvas.width = outW;
+        canvas.height = outH;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, outW, outH);
+        ctx.translate(outW / 2, outH / 2);
+        ctx.rotate((rotationDeg * Math.PI) / 180);
+        const drawW = Math.max(1, Math.round(width * scale));
+        const drawH = Math.max(1, Math.round(height * scale));
+        ctx.drawImage(source, -drawW / 2, -drawH / 2, drawW, drawH);
+
+        const blob = await new Promise((resolve, reject) => {
+          canvas.toBlob(b => (b ? resolve(b) : reject(new Error('圖片壓縮失敗'))), 'image/jpeg', quality);
+        });
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        return { bytes, width: outW, height: outH };
+      } catch (_) {
+        throw new Error('無法在瀏覽器內轉換「' + file.name + '」，請取消勾選「合併為單一 PDF」改以原檔上傳。');
+      } finally {
+        if (closeSource && source) {
+          try { source.close(); } catch (_) {}
+        }
+      }
+    }
+
+    function buildPdfFromJpegs(pages) {
+      const encoder = new TextEncoder();
+      const chunks = [];
+      let byteOffset = 0;
+
+      function pushBytes(arr) {
+        chunks.push(arr);
+        byteOffset += arr.length;
+      }
+
+      function pushStr(str) {
+        pushBytes(encoder.encode(str));
+      }
+
+      // Header with binary marker comment for PDF readers
+      pushBytes(new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2D, 0x31, 0x2E, 0x34, 0x0A, 0x25, 0xE2, 0xE3, 0xCF, 0xD3, 0x0A]));
+
+      const totalObjs = 2 + pages.length * 3;
+      const offsets = new Array(totalObjs + 1).fill(0);
+      const kids = pages.map((_, i) => (3 + i * 3) + ' 0 R').join(' ');
+
+      offsets[1] = byteOffset;
+      pushStr('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n');
+
+      offsets[2] = byteOffset;
+      pushStr('2 0 obj\n<< /Type /Pages /Kids [' + kids + '] /Count ' + pages.length + ' >>\nendobj\n');
+
+      const margin = 24;
+      pages.forEach((page, i) => {
+        const pageObjId = 3 + i * 3;
+        const contentObjId = 4 + i * 3;
+        const imgObjId = 5 + i * 3;
+
+        const isLandscape = page.width > page.height;
+        const pageW = isLandscape ? 841.89 : 595.28;
+        const pageH = isLandscape ? 595.28 : 841.89;
+        const scale = Math.min((pageW - margin * 2) / page.width, (pageH - margin * 2) / page.height);
+        const drawW = page.width * scale;
+        const drawH = page.height * scale;
+        const offsetX = (pageW - drawW) / 2;
+        const offsetY = (pageH - drawH) / 2;
+
+        const streamStr = 'q ' + drawW.toFixed(2) + ' 0 0 ' + drawH.toFixed(2) + ' ' +
+          offsetX.toFixed(2) + ' ' + offsetY.toFixed(2) + ' cm /Im' + i + ' Do Q\n';
+        const streamBytes = encoder.encode(streamStr);
+
+        offsets[pageObjId] = byteOffset;
+        pushStr(
+          pageObjId + ' 0 obj\n' +
+          '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + pageW + ' ' + pageH + '] ' +
+          '/Resources << /ProcSet [/PDF /ImageC] /XObject << /Im' + i + ' ' + imgObjId + ' 0 R >> >> ' +
+          '/Contents ' + contentObjId + ' 0 R >>\nendobj\n'
+        );
+
+        offsets[contentObjId] = byteOffset;
+        pushStr(contentObjId + ' 0 obj\n<< /Length ' + streamBytes.length + ' >>\nstream\n');
+        pushBytes(streamBytes);
+        pushStr('endstream\nendobj\n');
+
+        offsets[imgObjId] = byteOffset;
+        pushStr(
+          imgObjId + ' 0 obj\n' +
+          '<< /Type /XObject /Subtype /Image /Width ' + page.width + ' /Height ' + page.height + ' ' +
+          '/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + page.bytes.length + ' >>\nstream\n'
+        );
+        pushBytes(page.bytes);
+        pushStr('\nendstream\nendobj\n');
+      });
+
+      const xrefOffset = byteOffset;
+      pushStr('xref\n0 ' + (totalObjs + 1) + '\n');
+      pushStr('0000000000 65535 f \n');
+      for (let id = 1; id <= totalObjs; id++) {
+        pushStr(String(offsets[id]).padStart(10, '0') + ' 00000 n \n');
+      }
+      pushStr('trailer\n<< /Size ' + (totalObjs + 1) + ' /Root 1 0 R >>\nstartxref\n' + xrefOffset + '\n%%EOF\n');
+
+      const merged = new Uint8Array(byteOffset);
+      let cursor = 0;
+      for (const chunk of chunks) {
+        merged.set(chunk, cursor);
+        cursor += chunk.length;
+      }
+      return merged;
+    }
+
+    async function packPhotosToPdf(photoEntries) {
+      const presets = [
+        { maxDim: 1600, quality: 0.82 },
+        { maxDim: 1200, quality: 0.72 }
+      ];
+      let pdfBytes = null;
+      for (let p = 0; p < presets.length; p++) {
+        const preset = presets[p];
+        const pages = [];
+        for (let i = 0; i < photoEntries.length; i++) {
+          const entry = photoEntries[i];
+          const label = p === 0
+            ? '正在處理第 ' + (i + 1) + '／' + photoEntries.length + ' 張照片…'
+            : '檔案較大，正在加強壓縮第 ' + (i + 1) + '／' + photoEntries.length + ' 張照片…';
+          status(label);
+          pages.push(await imageFileToJpegPage(entry.file, entry.rotation || 0, preset.maxDim, preset.quality));
+        }
+        pdfBytes = buildPdfFromJpegs(pages);
+        if (pdfBytes.length <= MAX_BYTES) break;
+      }
+      if (pdfBytes.length > MAX_BYTES) {
+        throw new Error('合併後的 PDF 超過 15 MB（共 ' + photoEntries.length + ' 張），請減少張數或分批上傳。');
+      }
+      return { base64: uint8ToBase64(pdfBytes), byteLength: pdfBytes.length, pageCount: photoEntries.length };
+    }
+
     async function upload(event) {
       event.preventDefault();
       if (busy) return;
-      const queue = entries.filter(entry => !entry.receipt);
-      if (!queue.length) return;
-      if (queue.some(entry => !entry.name.trim())) {
+      const pendingPhotos = entries.filter(entry => entry.isImage && !entry.receipt);
+      const pendingDocs = entries.filter(entry => !entry.isImage && !entry.receipt);
+      const willMergePhotos = mergePhotosToPdf && pendingPhotos.length > 0 && !mergedPdfReceipt;
+      const individualQueue = willMergePhotos ? pendingDocs : entries.filter(entry => !entry.receipt);
+
+      if (!willMergePhotos && !individualQueue.length) return;
+
+      const cleanPdfStem = willMergePhotos ? sanitizeStem(mergedPdfName) : '';
+      if (willMergePhotos && !cleanPdfStem) {
+        status('請填寫合併後的 PDF 檔名。', true);
+        return;
+      }
+      if (individualQueue.some(entry => !entry.name.trim())) {
         status('每份檔案都需要填寫儲存檔名。', true);
         return;
       }
+      if (individualQueue.some(entry => entry.file.size > MAX_BYTES)) {
+        const oversize = individualQueue.find(entry => entry.file.size > MAX_BYTES);
+        status('「' + oversize.file.name + '」超過 15 MB，請勾選「合併為單一 PDF」自動壓縮後再上傳。', true);
+        return;
+      }
+
       const subs = currentSubjects();
       const tasks = currentTasks();
       const selectedTask = tasks.find(task => (task.taskKey || task.taskId) === el('task').value);
@@ -383,45 +841,90 @@
       const matchedSub = subs.find(s => s.subjectId === subjectId);
       const teacherId = (matchedSub && matchedSub.teacherId) || selectedTask.teacherId || profile.teacherId || '';
       busy = true;
-      queue.forEach(entry => { entry.error = ''; });
+      mergedPdfError = '';
+      individualQueue.forEach(entry => { entry.error = ''; });
       renderEntries();
       const common = { action: 'upload', teacherId,
         bindCode: el('bind-code').value.trim(), taskId, subjectId };
-      for (const [index, entry] of queue.entries()) {
-        status('正在上傳第 ' + (index + 1) + '／' + queue.length + ' 份檔案…');
+
+      function applyFirstBind() {
+        if (!profile.isBound) {
+          const teacher = selectedUnboundTeacher();
+          profile.isBound = true;
+          profile.teacherId = teacherId;
+          profile.teacherName = teacher ? teacher.name : '';
+          profile.subjects = teacher ? (teacher.subjects || []) : [];
+          profile.openTasks = teacher ? (teacher.openTasks || []) : [];
+          el('bind-code').value = '';
+          renderIdentity();
+        }
+      }
+
+      if (willMergePhotos) {
+        try {
+          if (!mergedPdfUploadId) mergedPdfUploadId = crypto.randomUUID();
+          const packed = await packPhotosToPdf(pendingPhotos);
+          status('正在上傳合併 PDF（共 ' + packed.pageCount + ' 頁，' + formatBytes(packed.byteLength) + '）…');
+          const receipt = await request(Object.assign({}, common, {
+            uploadId: mergedPdfUploadId,
+            originalFileName: cleanPdfStem + '.pdf',
+            customFileName: cleanPdfStem,
+            fileExtension: 'pdf',
+            mimeType: 'application/pdf',
+            base64Data: packed.base64
+          }));
+          mergedPdfReceipt = Object.assign({}, receipt, { mergedPageCount: packed.pageCount });
+          pendingPhotos.forEach(entry => {
+            entry.receipt = mergedPdfReceipt;
+            entry.mergedGroup = true;
+            entry.error = '';
+          });
+          applyFirstBind();
+        } catch (error) {
+          mergedPdfError = error.message;
+        }
+        renderEntries();
+      }
+
+      for (const [index, entry] of individualQueue.entries()) {
+        status('正在上傳第 ' + (index + 1) + '／' + individualQueue.length + ' 份檔案…');
         try {
           entry.receipt = await request(Object.assign({}, common, {
             uploadId: entry.id, originalFileName: entry.file.name, customFileName: entry.name,
             fileExtension: entry.ext, mimeType: entry.file.type, base64Data: await readBase64(entry.file)
           }));
-          if (!profile.isBound) {
-            const teacher = selectedUnboundTeacher();
-            profile.isBound = true;
-            profile.teacherId = teacherId;
-            profile.teacherName = teacher ? teacher.name : '';
-            profile.subjects = teacher ? (teacher.subjects || []) : [];
-            profile.openTasks = teacher ? (teacher.openTasks || []) : [];
-            el('bind-code').value = '';
-            renderIdentity();
-          }
+          applyFirstBind();
         } catch (error) {
           entry.error = error.message;
         }
         renderEntries();
       }
+
       busy = false;
       renderEntries();
       if (entries.every(entry => entry.receipt)) showReceipts();
-      else status('有檔案尚未完成上傳。請查看各檔案的訊息後重試。', true);
+      else status('有檔案尚未完成上傳。請查看上方訊息後重試。', true);
     }
 
     function showReceipts() {
-      const completed = entries.filter(entry => entry.receipt);
-      el('success-heading').textContent = completed.length === entries.length ?
-        '已收到 ' + completed.length + ' 份檔案' : '已收到 ' + completed.length + ' 份，另有 ' + (entries.length - completed.length) + ' 份未完成';
-      el('receipts').replaceChildren(...completed.map(({ receipt }) => {
+      const seenReceipts = new Set();
+      const uniqueReceipts = [];
+      entries.filter(entry => entry.receipt).forEach(entry => {
+        if (seenReceipts.has(entry.receipt)) return;
+        seenReceipts.add(entry.receipt);
+        uniqueReceipts.push(entry.receipt);
+      });
+      const totalItems = entries.filter(entry => entry.receipt && !entry.mergedGroup).length + (mergedPdfReceipt ? 1 : 0);
+      const pendingCount = entries.filter(entry => !entry.receipt).length;
+      el('success-heading').textContent = pendingCount === 0
+        ? '已收到 ' + totalItems + ' 份檔案'
+        : '已收到 ' + totalItems + ' 份，另有 ' + pendingCount + ' 份未完成';
+      el('receipts').replaceChildren(...uniqueReceipts.map(receipt => {
         const card = make('div', 'entry');
-        card.append(make('p', 'receipt-name', receipt.savedFileName));
+        const title = receipt.mergedPageCount
+          ? receipt.savedFileName + '（由 ' + receipt.mergedPageCount + ' 張照片合併）'
+          : receipt.savedFileName;
+        card.append(make('p', 'receipt-name', title));
         const details = make('dl');
         for (const [label, value] of [
           ['歸檔科別', receipt.subjectName || receipt.subjectId || ''],
@@ -441,7 +944,13 @@
     }
 
     function continueUpload() {
+      entries.filter(entry => entry.receipt).forEach(revokeEntryPreview);
       entries = entries.filter(entry => !entry.receipt);
+      mergedPdfReceipt = null;
+      mergedPdfError = '';
+      mergedPdfUploadId = '';
+      mergedPdfNameTouched = false;
+      mergedPdfName = defaultMergedPdfName();
       el('success').hidden = true;
       el('upload-form').hidden = false;
       renderEntries();
@@ -454,6 +963,16 @@
       el('upload-form').addEventListener('submit', upload);
       el('teacher').addEventListener('change', renderTaskOptions);
       el('task').addEventListener('change', updateTaskMeta);
+      el('merge-photos-pdf').addEventListener('change', () => {
+        mergePhotosToPdf = el('merge-photos-pdf').checked;
+        invalidateMergedPdf();
+        renderEntries();
+      });
+      el('merged-pdf-name').addEventListener('input', () => {
+        mergedPdfName = el('merged-pdf-name').value;
+        mergedPdfNameTouched = true;
+        invalidateMergedPdf();
+      });
       el('again').addEventListener('click', continueUpload);
       el('finish-partial').addEventListener('click', showReceipts);
       el('close').addEventListener('click', () => liff.closeWindow());
