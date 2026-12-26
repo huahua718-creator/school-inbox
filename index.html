@@ -73,6 +73,55 @@
     .mini-btn:hover:not(:disabled){background:#e5f1e9}
     .mini-btn.danger{border-color:#e9cbc9;background:#fff7f6;color:var(--red)}
     .mini-btn:disabled{opacity:.45;cursor:not-allowed}
+    .mode-tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;background:#dceae2;padding:5px;border-radius:14px;margin-bottom:12px}
+    .mode-tab{min-height:42px;border-radius:10px;background:transparent;color:#315847;font-size:.95rem;font-weight:700;border:0}
+    .mode-tab.active{background:#fff;color:var(--green);box-shadow:0 1px 4px rgba(20,62,48,.12)}
+    .progress-card{background:#f8fcf9;border:1px solid #cce0d5;border-radius:16px;padding:14px 16px;margin-bottom:12px}
+    .progress-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap}
+    .progress-head strong{font-size:.95rem;color:var(--ink)}
+    .progress-summary{font-size:.82rem;color:var(--muted);font-weight:700}
+    .progress-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+    .progress-chip{min-height:32px;padding:4px 10px;border-radius:999px;border:1px solid var(--border);background:#fff;font-size:.8rem;font-weight:700;color:var(--ink);cursor:pointer;text-align:left}
+    .progress-chip.done{background:#e6f4ea;border-color:#9fd3b0;color:#155724}
+    .progress-chip.late{background:#fff8db;border-color:#ecd179;color:#7a5600}
+    .progress-chip.paper{background:#e8f1fe;border-color:#a5c7f7;color:#1e40af}
+    .progress-chip.exempt{background:#eef1f4;border-color:#cfd7df;color:#475569}
+    .progress-chip.overdue{background:#ffebe8;border-color:#e9b3ac;color:#8e2e2a}
+    .progress-chip.missing{background:#fff7e6;border-color:#edd39c;color:#8a5600}
+    .stats-toolbar{display:grid;gap:10px}
+    .stats-actions{display:flex;flex-wrap:wrap;gap:8px}
+    .stats-actions>*{flex:1 1 130px}
+    .rollup-list{display:grid;gap:10px;margin-top:10px}
+    .rollup-row{display:grid;gap:4px}
+    .rollup-top{display:flex;justify-content:space-between;font-size:.88rem;font-weight:700}
+    .bar-track{height:9px;background:#e5efe9;border-radius:999px;overflow:hidden}
+    .bar-fill{height:100%;background:var(--green);border-radius:999px;transition:width .25s ease}
+    .bar-fill.warn{background:#c58b0a}
+    .bar-fill.low{background:#b83b36}
+    .task-stat-card{border:1px solid #d7e4dc;border-radius:14px;padding:14px;margin-top:10px;background:#fff}
+    .task-stat-head{width:100%;background:transparent;border:0;padding:0;text-align:left;min-height:auto;display:grid;gap:6px;cursor:pointer;color:var(--ink)}
+    .task-stat-title{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;font-weight:700;font-size:1rem}
+    .task-stat-tags{display:flex;flex-wrap:wrap;gap:5px}
+    .stat-pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:.75rem;font-weight:700;background:#eef5f0;color:#315847}
+    .stat-pill.green{background:#e6f4ea;color:#155724}
+    .stat-pill.yellow{background:#fff8db;color:#7a5600}
+    .stat-pill.blue{background:#e8f1fe;color:#1e40af}
+    .stat-pill.gray{background:#eef1f4;color:#475569}
+    .stat-pill.red{background:#ffebe8;color:#8e2e2a}
+    .task-stat-body{margin-top:12px;padding-top:12px;border-top:1px solid #e4ece7;display:grid;gap:12px}
+    .stat-section-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+    .stat-section-head strong{font-size:.9rem}
+    .teacher-stat-row{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid #edf2ef;font-size:.88rem}
+    .teacher-stat-row:last-child{border-bottom:0}
+    .teacher-stat-left{display:flex;align-items:center;gap:8px;min-width:0;flex:1 1 150px}
+    .teacher-stat-left input[type=checkbox]{width:18px;height:18px;accent-color:var(--green);flex:0 0 auto}
+    .teacher-stat-btns{display:flex;gap:4px;flex-wrap:wrap}
+    .drive-link{color:var(--green);font-weight:700;text-decoration:none;font-size:.8rem}
+    .drive-link:hover{text-decoration:underline}
+    .remind-bar{margin-top:8px;display:flex;gap:8px;flex-wrap:wrap}
+    .remind-bar>*{flex:1 1 140px}
+    .remind-btn{background:#b86b00;color:#fff}
+    .remind-btn:hover:not(:disabled){background:#965600}
   </style>
 </head>
 <body>
@@ -86,7 +135,18 @@
     </header>
     <p id="status" class="status" role="status" aria-live="polite">正在連線至 LINE…</p>
     <button id="reload" type="button" class="secondary" hidden>重新連線</button>
+    <nav id="mode-tabs" class="mode-tabs" aria-label="功能切換" hidden>
+      <button id="tab-upload" type="button" class="mode-tab active">📤 上傳文件</button>
+      <button id="tab-stats" type="button" class="mode-tab">📊 繳交統計</button>
+    </nav>
     <form id="upload-form" hidden>
+      <section id="my-progress-card" class="progress-card" aria-label="我的繳交進度" hidden>
+        <div class="progress-head">
+          <strong>📋 我的繳交進度</strong>
+          <span id="my-progress-summary" class="progress-summary"></span>
+        </div>
+        <div id="my-progress-chips" class="progress-chips"></div>
+      </section>
       <section class="card form-grid" aria-label="繳交資訊">
         <div>
           <p id="identity" hidden></p>
@@ -148,6 +208,24 @@
         <button id="close" type="button" class="secondary" hidden>關閉視窗</button>
       </div>
     </section>
+    <section id="stats-panel" aria-label="繳交統計看板" hidden>
+      <div class="card stats-toolbar">
+        <div>
+          <label for="stats-subject">篩選科別</label>
+          <select id="stats-subject"></select>
+        </div>
+        <div class="stats-actions">
+          <button id="stats-refresh" type="button" class="secondary">🔄 重新巡查</button>
+          <button id="stats-export-csv" type="button" class="primary">📥 匯出 CSV</button>
+        </div>
+        <p id="stats-meta" class="hint" style="margin:0"></p>
+      </div>
+      <div id="stats-rollup-card" class="card" hidden>
+        <strong style="font-size:.95rem">各科整體完成率</strong>
+        <div id="stats-rollup" class="rollup-list"></div>
+      </div>
+      <div id="stats-tasks"></div>
+    </section>
   </main>
   <script>
     'use strict';
@@ -170,6 +248,10 @@
     let mergedPdfUploadId = '';
     let mergedPdfReceipt = null;
     let mergedPdfError = '';
+    let activeMode = 'upload';
+    let statsData = null;
+    let statsLoading = false;
+    const expandedTaskKeys = new Set();
 
     function status(message, error = false) {
       el('status').hidden = !message;
@@ -227,6 +309,7 @@
           ...profile.teacherList.map(teacher => option(teacher.key || teacher.id, teacher.group ? teacher.name + '｜' + teacher.group : teacher.name)));
         el('close').hidden = !liff.isInClient();
         el('upload-form').hidden = false;
+        setupModeTabs();
         renderIdentity();
         renderTaskOptions();
         renderEntries();
@@ -271,22 +354,389 @@
       el('bind-code').required = !bound && profile.requiresBindCode;
     }
 
+    function setupModeTabs() {
+      const canStats = Boolean(profile && profile.canViewStats);
+      el('mode-tabs').hidden = !canStats;
+      if (!canStats) return;
+      const sel = el('stats-subject');
+      const subs = profile.manageableSubjects || [];
+      const opts = [];
+      if (profile.isSchoolAdmin || subs.length > 1) {
+        opts.push(option('ALL', '全校總覽（全部可管理科別）'));
+      }
+      subs.forEach(s => opts.push(option(s.subjectId, s.subjectName)));
+      sel.replaceChildren(...opts);
+    }
+
+    function switchMode(mode) {
+      activeMode = mode;
+      el('tab-upload').classList.toggle('active', mode === 'upload');
+      el('tab-stats').classList.toggle('active', mode === 'stats');
+      if (mode === 'stats') {
+        el('upload-form').hidden = true;
+        el('success').hidden = true;
+        el('stats-panel').hidden = false;
+        if (!statsData && !statsLoading) loadStats();
+      } else {
+        el('stats-panel').hidden = true;
+        const doneView = entries.length > 0 && entries.every(e => e.receipt);
+        el('success').hidden = !doneView;
+        el('upload-form').hidden = doneView;
+      }
+    }
+
+    function statusChipClass(myStatus) {
+      if (!myStatus) return 'missing';
+      if (myStatus.state === 'SUBMITTED_ON_TIME') return 'done';
+      if (myStatus.state === 'SUBMITTED_LATE') return 'late';
+      if (myStatus.state === 'PAPER') return 'paper';
+      if (myStatus.state === 'EXEMPT') return 'exempt';
+      if (myStatus.state === 'OVERDUE') return 'overdue';
+      return 'missing';
+    }
+
+    function statusShortBadge(myStatus) {
+      if (!myStatus) return '';
+      if (myStatus.state === 'SUBMITTED_ON_TIME') return '[✅ 已繳] ';
+      if (myStatus.state === 'SUBMITTED_LATE') return '[🟡 逾期已繳] ';
+      if (myStatus.state === 'PAPER') return '[📝 紙本] ';
+      if (myStatus.state === 'EXEMPT') return '[➖ 免交] ';
+      if (myStatus.state === 'OVERDUE') return '[⚠️ 逾期未繳] ';
+      if (myStatus.daysLeft === 0) return '[⏰ 今日截止] ';
+      return '[⏳ 未繳] ';
+    }
+
+    function renderMyProgress() {
+      const card = el('my-progress-card');
+      if (!profile || !profile.isBound) {
+        card.hidden = true;
+        return;
+      }
+      const realTasks = (profile.openTasks || []).filter(t => t.taskId !== 'OTHER');
+      if (!realTasks.length) {
+        card.hidden = true;
+        return;
+      }
+      let done = 0;
+      let exempt = 0;
+      let missing = 0;
+      realTasks.forEach(t => {
+        const st = t.myStatus ? t.myStatus.state : 'MISSING';
+        if (st === 'EXEMPT') exempt += 1;
+        else if (st === 'SUBMITTED_ON_TIME' || st === 'SUBMITTED_LATE' || st === 'PAPER') done += 1;
+        else missing += 1;
+      });
+      const summaryParts = ['已繳 ' + done + ' 項', '待繳 ' + missing + ' 項'];
+      if (exempt) summaryParts.push('免交 ' + exempt + ' 項');
+      el('my-progress-summary').textContent = summaryParts.join('｜');
+
+      el('my-progress-chips').replaceChildren(...realTasks.map(task => {
+        const chip = make('button', 'progress-chip ' + statusChipClass(task.myStatus));
+        chip.type = 'button';
+        const prefix = statusShortBadge(task.myStatus).replace(/^\[|\]\s*$/g, '');
+        const text = (prefix ? prefix + ' ' : '') + task.taskName +
+          (task.myStatus && task.myStatus.label && task.myStatus.state === 'MISSING' && task.myStatus.daysLeft !== null && task.myStatus.daysLeft <= 3
+            ? '（' + task.myStatus.label + '）' : '');
+        chip.textContent = text;
+        chip.addEventListener('click', () => {
+          el('task').value = task.taskKey || task.taskId;
+          updateTaskMeta();
+          el('task').focus();
+        });
+        return chip;
+      }));
+      card.hidden = false;
+    }
+
+    function markLocalTaskSubmitted(subjectId, taskId, receipt) {
+      if (!profile || !profile.openTasks || taskId === 'OTHER') return;
+      const target = profile.openTasks.find(t => t.subjectId === subjectId && t.taskId === taskId);
+      if (!target) return;
+      const prevCount = target.myStatus && target.myStatus.fileCount ? target.myStatus.fileCount : 0;
+      const nowDate = todayStamp();
+      const isLate = Boolean(target.deadline && nowDate > target.deadline && (!target.myStatus || target.myStatus.state === 'MISSING' || target.myStatus.state === 'OVERDUE' || target.myStatus.state === 'SUBMITTED_LATE'));
+      target.myStatus = {
+        state: isLate ? 'SUBMITTED_LATE' : 'SUBMITTED_ON_TIME',
+        label: isLate ? '逾期已繳' : '已繳',
+        submittedAt: (receipt && receipt.uploadedAt) || nowDate,
+        fileCount: prevCount + 1,
+        daysLeft: target.myStatus ? target.myStatus.daysLeft : null
+      };
+      renderTaskOptions();
+    }
+
+    async function loadStats() {
+      if (statsLoading) return;
+      statsLoading = true;
+      el('stats-refresh').disabled = true;
+      el('stats-export-csv').disabled = true;
+      el('stats-meta').textContent = '正在巡查各科收件紀錄與 Drive 資料夾…';
+      status('');
+      try {
+        const subjectId = el('stats-subject').value || 'ALL';
+        statsData = await request({ action: 'stats', subjectId });
+        renderStats();
+      } catch (err) {
+        el('stats-meta').textContent = '';
+        status(err.message || '無法讀取繳交統計。', true);
+      } finally {
+        statsLoading = false;
+        el('stats-refresh').disabled = false;
+        el('stats-export-csv').disabled = false;
+      }
+    }
+
+    async function exportStatsCsv() {
+      el('stats-export-csv').disabled = true;
+      status('正在產生 CSV 統計報表連結…');
+      try {
+        const subjectId = el('stats-subject').value || 'ALL';
+        const res = await request({ action: 'exportStatsCsv', subjectId });
+        status('CSV 下載連結已建立（15 分鐘內有效）：' + res.filename);
+        window.open(res.downloadUrl, '_blank', 'noopener');
+      } catch (err) {
+        status(err.message || '無法匯出 CSV。', true);
+      } finally {
+        el('stats-export-csv').disabled = false;
+      }
+    }
+
+    function barClass(rate) {
+      if (rate >= 85) return '';
+      if (rate >= 60) return 'warn';
+      return 'low';
+    }
+
+    function renderStats() {
+      if (!statsData) return;
+      el('stats-meta').textContent = '最後巡查：' + statsData.checkedAt + '（點擊項目展開明細、催交與標記紙本／免交）';
+
+      const rollup = statsData.subjectsSummary || [];
+      el('stats-rollup-card').hidden = rollup.length <= 1;
+      el('stats-rollup').replaceChildren(...rollup.map(s => {
+        const row = make('div', 'rollup-row');
+        const top = make('div', 'rollup-top');
+        top.append(
+          make('span', '', s.subjectName + '（' + s.totalSubmitted + '/' + s.totalRequired + ' 人次）'),
+          make('span', '', s.completionRate + '%')
+        );
+        const track = make('div', 'bar-track');
+        const fill = make('div', 'bar-fill ' + barClass(s.completionRate));
+        fill.style.width = Math.max(0, Math.min(100, s.completionRate)) + '%';
+        track.append(fill);
+        row.append(top, track);
+        return row;
+      }));
+
+      const tasks = statsData.tasks || [];
+      if (!tasks.length) {
+        const empty = make('div', 'card');
+        empty.append(make('p', 'hint', '目前沒有開放中的收件項目。'));
+        el('stats-tasks').replaceChildren(empty);
+        return;
+      }
+
+      el('stats-tasks').replaceChildren(...tasks.map(t => {
+        const cardKey = t.subjectId + '::' + t.taskId;
+        const expanded = expandedTaskKeys.has(cardKey);
+        const card = make('div', 'task-stat-card');
+
+        const head = make('button', 'task-stat-head');
+        head.type = 'button';
+        head.setAttribute('aria-expanded', String(expanded));
+        head.addEventListener('click', () => {
+          if (expandedTaskKeys.has(cardKey)) expandedTaskKeys.delete(cardKey);
+          else expandedTaskKeys.add(cardKey);
+          renderStats();
+        });
+
+        const titleRow = make('div', 'task-stat-title');
+        const titleText = '[' + t.subjectName + '] ' + (t.officeName ? t.officeName + '｜' : '') + t.taskName;
+        titleRow.append(
+          make('span', '', titleText),
+          make('span', '', expanded ? '▲' : '▼')
+        );
+        const tags = make('div', 'task-stat-tags');
+        tags.append(
+          make('span', 'stat-pill', '截止 ' + (t.deadline || '未設')),
+          make('span', 'stat-pill green', '已繳 ' + t.submittedCount + '/' + t.effectiveRequired + '（' + t.completionRate + '%）')
+        );
+        if (t.lateCount) tags.append(make('span', 'stat-pill yellow', '逾期 ' + t.lateCount));
+        if (t.paperCount) tags.append(make('span', 'stat-pill blue', '紙本 ' + t.paperCount));
+        if (t.exemptCount) tags.append(make('span', 'stat-pill gray', '免交 ' + t.exemptCount));
+        tags.append(make('span', t.missingCount ? 'stat-pill red' : 'stat-pill green', t.missingCount ? '缺交 ' + t.missingCount : '全數完成'));
+
+        const track = make('div', 'bar-track');
+        const fill = make('div', 'bar-fill ' + barClass(t.completionRate));
+        fill.style.width = Math.max(0, Math.min(100, t.completionRate)) + '%';
+        track.append(fill);
+
+        head.append(titleRow, tags, track);
+        card.append(head);
+
+        if (expanded) {
+          const body = make('div', 'task-stat-body');
+
+          const missSec = make('div');
+          const missHead = make('div', 'stat-section-head');
+          missHead.append(make('strong', '', '未繳名單（' + t.missingList.length + ' 人）'));
+          const checkInputs = [];
+          if (t.missingList.length) {
+            const toggleAll = make('button', 'mini-btn', '全選／取消');
+            toggleAll.type = 'button';
+            toggleAll.addEventListener('click', () => {
+              const enabled = checkInputs.filter(cb => !cb.disabled);
+              const allChecked = enabled.length > 0 && enabled.every(cb => cb.checked);
+              enabled.forEach(cb => { cb.checked = !allChecked; });
+            });
+            missHead.append(toggleAll);
+          }
+          missSec.append(missHead);
+
+          if (!t.missingList.length) {
+            missSec.append(make('p', 'hint', '🎉 本項目全員皆已完成繳交或標記免交！'));
+          } else {
+            t.missingList.forEach(m => {
+              const row = make('div', 'teacher-stat-row');
+              const left = make('div', 'teacher-stat-left');
+              const cb = document.createElement('input');
+              cb.type = 'checkbox';
+              cb.value = m.teacherId;
+              cb.checked = m.hasBoundLine;
+              cb.disabled = !m.hasBoundLine;
+              checkInputs.push(cb);
+              const badge = make('span', 'stat-pill ' + (m.hasBoundLine ? (m.state === 'OVERDUE' ? 'red' : 'yellow') : 'gray'),
+                m.hasBoundLine ? m.label : '未綁定');
+              left.append(cb, make('span', '', m.name), badge);
+
+              const btns = make('div', 'teacher-stat-btns');
+              const paperBtn = make('button', 'mini-btn', '紙本已交');
+              paperBtn.type = 'button';
+              paperBtn.addEventListener('click', () => updateManualStatus(t.subjectId, t.taskId, m.teacherId, m.name, 'PAPER'));
+              const exemptBtn = make('button', 'mini-btn', '免交');
+              exemptBtn.type = 'button';
+              exemptBtn.addEventListener('click', () => updateManualStatus(t.subjectId, t.taskId, m.teacherId, m.name, 'EXEMPT'));
+              btns.append(paperBtn, exemptBtn);
+              row.append(left, btns);
+              missSec.append(row);
+            });
+
+            const remindBar = make('div', 'remind-bar');
+            const remindBtn = make('button', 'remind-btn', '🔔 一鍵 LINE 催交（勾選者）');
+            remindBtn.type = 'button';
+            remindBtn.addEventListener('click', async () => {
+              const ids = checkInputs.filter(cb => cb.checked && !cb.disabled).map(cb => cb.value);
+              if (!ids.length) { status('請先勾選已綁定 LINE 的缺交教師。', true); return; }
+              if (!confirm('確定要向勾選的 ' + ids.length + ' 位教師發送「' + t.taskName + '」催交提醒嗎？')) return;
+              remindBtn.disabled = true;
+              status('正在發送 LINE 催交提醒…');
+              try {
+                const res = await request({ action: 'remind', subjectId: t.subjectId, taskId: t.taskId, teacherIds: ids });
+                status(res.message);
+              } catch (err) {
+                status(err.message || '催交發送失敗。', true);
+              } finally {
+                remindBtn.disabled = false;
+              }
+            });
+            remindBar.append(remindBtn);
+            missSec.append(remindBar);
+          }
+          body.append(missSec);
+
+          const doneSec = make('div');
+          const doneHead = make('div', 'stat-section-head');
+          doneHead.append(make('strong', '', '已繳／免交名單（' + t.submittedList.length + ' 人）'));
+          if (t.folderUrl) {
+            const link = document.createElement('a');
+            link.href = t.folderUrl;
+            link.target = '_blank';
+            link.rel = 'noopener';
+            link.className = 'drive-link';
+            link.textContent = '開啟資料夾 ↗';
+            doneHead.append(link);
+          }
+          doneSec.append(doneHead);
+          if (!t.submittedList.length) {
+            doneSec.append(make('p', 'hint', '尚未收到任何繳交紀錄。'));
+          } else {
+            t.submittedList.forEach(s => {
+              const row = make('div', 'teacher-stat-row');
+              const left = make('div', 'teacher-stat-left');
+              const pillCls = s.state === 'SUBMITTED_ON_TIME' ? 'green'
+                : s.state === 'SUBMITTED_LATE' ? 'yellow'
+                : s.state === 'PAPER' ? 'blue' : 'gray';
+              left.append(make('span', '', s.name), make('span', 'stat-pill ' + pillCls, s.label));
+              const right = make('div', 'teacher-stat-btns');
+              if (s.submittedAt) right.append(make('span', 'hint', s.submittedAt.slice(5)));
+              if (s.fileUrl && s.source !== 'MANUAL') {
+                const fLink = document.createElement('a');
+                fLink.href = s.fileUrl;
+                fLink.target = '_blank';
+                fLink.rel = 'noopener';
+                fLink.className = 'drive-link';
+                fLink.textContent = '查看 ↗';
+                right.append(fLink);
+              }
+              if (s.source === 'MANUAL') {
+                const clearBtn = make('button', 'mini-btn danger', '取消標記');
+                clearBtn.type = 'button';
+                clearBtn.addEventListener('click', () => updateManualStatus(t.subjectId, t.taskId, s.teacherId, s.name, 'CLEAR'));
+                right.append(clearBtn);
+              }
+              row.append(left, right);
+              doneSec.append(row);
+            });
+          }
+          body.append(doneSec);
+          card.append(body);
+        }
+        return card;
+      }));
+    }
+
+    async function updateManualStatus(subjectId, taskId, teacherId, teacherName, mode) {
+      let note = '';
+      if (mode === 'PAPER' || mode === 'EXEMPT') {
+        const label = mode === 'EXEMPT' ? '免交' : '紙本已交';
+        const input = prompt('將「' + teacherName + '」標記為【' + label + '】，可輸入備註（留空直接按確定）：', '');
+        if (input === null) return;
+        note = input.trim();
+      } else if (!confirm('確定要取消「' + teacherName + '」的手動標記嗎？')) {
+        return;
+      }
+      status('正在更新繳交狀態…');
+      try {
+        const res = await request({ action: 'manualStatus', subjectId, taskId, teacherId, mode, note });
+        status(res.message);
+        await loadStats();
+      } catch (err) {
+        status(err.message || '狀態更新失敗。', true);
+      }
+    }
+
     function renderTaskOptions() {
       const subs = currentSubjects();
       const tasks = currentTasks();
       const multiSubject = subs.length > 1;
+      const prevVal = el('task').value;
       const placeholder = !profile.isBound && !el('teacher').value
         ? '請先選擇教師姓名'
         : (tasks.length ? '請選擇繳交項目' : '目前無可繳交項目');
       el('task').replaceChildren(
         option('', placeholder),
         ...tasks.map(task => {
-          const label = (multiSubject && task.taskId !== 'OTHER' && task.subjectName)
+          const badge = profile.isBound && task.taskId !== 'OTHER' ? statusShortBadge(task.myStatus) : '';
+          const label = badge + ((multiSubject && task.taskId !== 'OTHER' && task.subjectName)
             ? '[' + task.subjectName + '] ' + task.taskName
-            : task.taskName;
+            : task.taskName);
           return option(task.taskKey || task.taskId, label);
         })
       );
+      if (prevVal && tasks.some(t => (t.taskKey || t.taskId) === prevVal)) {
+        el('task').value = prevVal;
+      }
+      renderMyProgress();
       updateTaskMeta();
     }
 
@@ -300,6 +750,12 @@
       }
       if (selected && selected.deadline) {
         hints.push('截止日期：' + selected.deadline);
+      }
+      if (selected && selected.myStatus && selected.taskId !== 'OTHER') {
+        const ms = selected.myStatus;
+        let mine = '目前狀態：' + ms.label;
+        if (ms.fileCount > 0 && ms.submittedAt) mine += '（' + ms.fileCount + ' 份，最新 ' + ms.submittedAt + '；仍可補傳新版）';
+        hints.push(mine);
       }
       el('deadline').textContent = hints.join('｜');
 
@@ -880,6 +1336,7 @@
             entry.error = '';
           });
           applyFirstBind();
+          markLocalTaskSubmitted(subjectId, taskId, receipt);
         } catch (error) {
           mergedPdfError = error.message;
         }
@@ -894,6 +1351,7 @@
             fileExtension: entry.ext, mimeType: entry.file.type, base64Data: await readBase64(entry.file)
           }));
           applyFirstBind();
+          markLocalTaskSubmitted(subjectId, taskId, entry.receipt);
         } catch (error) {
           entry.error = error.message;
         }
@@ -976,6 +1434,11 @@
       el('again').addEventListener('click', continueUpload);
       el('finish-partial').addEventListener('click', showReceipts);
       el('close').addEventListener('click', () => liff.closeWindow());
+      el('tab-upload').addEventListener('click', () => switchMode('upload'));
+      el('tab-stats').addEventListener('click', () => switchMode('stats'));
+      el('stats-subject').addEventListener('change', loadStats);
+      el('stats-refresh').addEventListener('click', loadStats);
+      el('stats-export-csv').addEventListener('click', exportStatsCsv);
       initialize();
     });
   </script>
